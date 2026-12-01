@@ -410,4 +410,66 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    #[ignore = "owned process in crash fixture"]
+    fn permit_holder_fixture() -> Result<()> {
+        let path = PathBuf::from(std::env::var_os("SR_TEST_OWNER").context("fixture only")?);
+        let permit = lockfile(&path.join("owner"), true)?;
+        FileExt::try_lock_exclusive(&permit)?;
+        fs::write(path.join("ready"), [])?;
+        thread::sleep(Duration::from_secs(30));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn killed_permit_holder_cleans_and_late_launcher_cannot_spawn() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let base = root.path().join(PROFILES);
+        crate::config::private_dir(&base)?;
+        let path = base.join(uuid::Uuid::new_v4().to_string());
+        crate::config::private_dir(&path)?;
+        lockfile(&path.join("guard"), true)?;
+        let mut owner = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "helper_guard::tests::permit_holder_fixture",
+                "--ignored",
+            ])
+            .env("SR_TEST_OWNER", &path)
+            .spawn()?;
+        for _ in 0..200 {
+            if path.join("ready").exists() {
+                break;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+        let mut child = fixture(&path)?;
+        for _ in 0..200 {
+            if path.join("child").exists() && path.join("browser").exists() {
+                break;
+            }
+            tokio::time::sleep(PAUSE).await;
+        }
+        let root_pid: i32 = fs::read_to_string(path.join("browser"))?.parse()?;
+        let leaf: i32 = fs::read_to_string(path.join("child"))?.trim().parse()?;
+        owner.kill()?;
+        owner.wait()?;
+        ensure!(child.wait()?.success(), "orphan reaping failed");
+        for raw in [root_pid, leaf] {
+            ensure!(
+                rustix::process::test_kill_process(Pid::from_raw(raw).unwrap())
+                    == Err(rustix::io::Errno::SRCH),
+                "orphan survived"
+            );
+        }
+        // This process uses the old path after the owner has died.
+        ensure!(
+            !fixture(&path)?.wait()?.success(),
+            "late launch was allowed"
+        );
+        recover(root.path()).await?;
+        ensure!(!path.exists(), "stale receipt");
+        Ok(())
+    }
 }
