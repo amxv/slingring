@@ -30,6 +30,32 @@ try directory(temp)
 defer { try? manager.removeItem(at: temp) }
 try check(NSRunningApplication.runningApplications(withBundleIdentifier: chromeID).isEmpty,
           "runner already has Chrome open")
+func checkNormalLaunch(_ profile: URL, phase: String) throws {
+    let launcher = Process()
+    launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    launcher.arguments = ["-a", bundle.path, "--args", "--no-first-run",
+                          "--no-default-browser-check", "--user-data-dir=\(profile.path)", "about:blank"]
+    try launcher.run()
+    try check(until(20) { !launcher.isRunning }, "open timed out \(phase)")
+    try check(launcher.terminationStatus == 0, "open failed \(phase)")
+    var owned: NSRunningApplication?
+    try check(until(30) {
+        let candidates = NSRunningApplication.runningApplications(withBundleIdentifier: chromeID)
+        guard candidates.count == 1, let candidate = candidates.first,
+              candidate.bundleURL?.resolvingSymlinksInPath().path == bundle.resolvingSymlinksInPath().path,
+              let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        owned = candidate
+        return rows.contains { $0[kCGWindowOwnerPID as String] as? Int32 == candidate.processIdentifier &&
+                               $0[kCGWindowLayer as String] as? Int == 0 }
+    }, "Chrome window missing \(phase)")
+    guard let owned else { throw NSError(domain: "Chrome application missing", code: 1) }
+    try check(owned.terminate() && until(20) { owned.isTerminated }, "fixture Chrome did not exit \(phase)")
+    print("Verified regular Chrome window \(phase)")
+}
+let baseline = temp.appendingPathComponent("baseline")
+try directory(baseline)
+try checkNormalLaunch(baseline, phase: "before automation")
 let profile = temp.appendingPathComponent("agent-browser-profile-guarded")
 let regular = temp.appendingPathComponent("regular-profile")
 try directory(profile)
@@ -56,24 +82,5 @@ try check(flock(permit, LOCK_UN) == 0 && until(10) { !proxy.isRunning }, "guard 
 try check(proxy.terminationStatus == 0 && !manager.fileExists(atPath: temp.appendingPathComponent("pending").path),
           "cleanup not proven")
 try check(Int32(pid).map { kill($0, 0) == -1 && errno == ESRCH } == true, "browser survived")
-let settings = NSWorkspace.OpenConfiguration()
-settings.arguments = ["--no-first-run", "--no-default-browser-check", "--user-data-dir=\(regular.path)", "about:blank"]
-settings.activates = true
-settings.addsToRecentItems = false
-settings.createsNewApplicationInstance = false
-var app: NSRunningApplication?
-var failed = false
-NSWorkspace.shared.openApplication(at: bundle, configuration: settings) { result, error in
-    app = result
-    failed = error != nil
-}
-try check(until(30) { app != nil || failed } && !failed && app?.bundleIdentifier == chromeID, "Launch Services failed")
-guard let app else { fatalError("missing Chrome application") }
-defer { _ = app.terminate() }
-try check(until(20) {
-    guard app.isFinishedLaunching && !app.isTerminated,
-          let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return false }
-    return rows.contains { $0[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier &&
-                           $0[kCGWindowLayer as String] as? Int == 0 }
-}, "Chrome did not open a normal window")
+try checkNormalLaunch(regular, phase: "after interrupted launch")
 print("Verified headless exit and a regular Chrome window opened through Launch Services")
