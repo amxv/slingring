@@ -92,7 +92,10 @@ fn previous(root: &Path) -> Result<Option<Processes>> {
 pub(super) async fn begin(root: &Path) -> Result<()> {
     let mut slot = ACTIVE.lock().await;
     if let Some(session) = slot.as_ref() {
-        ensure!(session.root == root, "different helper owner");
+        ensure!(
+            session.root == root.canonicalize()?,
+            "different helper owner"
+        );
         return Ok(());
     }
     if let Some(prior) = previous(root)? {
@@ -100,7 +103,7 @@ pub(super) async fn begin(root: &Path) -> Result<()> {
         std::fs::remove_file(root.join(RECORD))?;
     }
     *slot = Some(Session {
-        root: root.into(),
+        root: root.canonicalize()?,
         endpoint: None,
     });
     Ok(())
@@ -120,9 +123,10 @@ fn record(root: &Path, mut snapshot: Processes) -> Result<()> {
 
 pub(super) async fn observe(root: &Path, info: &Value, endpoint: &str) -> Result<()> {
     let mut slot = ACTIVE.lock().await;
+    let canonical = root.canonicalize()?;
     let session = slot
         .as_mut()
-        .filter(|s| s.root == root)
+        .filter(|s| s.root == canonical)
         .context("helper launch missing")?;
     record(root, Processes::from_cdp(info)?)?;
     session.endpoint = Some(endpoint.to_owned());
@@ -134,7 +138,10 @@ pub(super) async fn close(root: &Path, config: &Config) -> Result<bool> {
     let Some(session) = slot.as_ref() else {
         return Ok(false);
     };
-    ensure!(session.root == root, "different helper owner");
+    ensure!(
+        session.root == root.canonicalize()?,
+        "different helper owner"
+    );
     let mut connection = None;
     if let Some(endpoint) = &session.endpoint {
         connection = tokio::time::timeout(Duration::from_secs(1), Cdp::connect(endpoint))
