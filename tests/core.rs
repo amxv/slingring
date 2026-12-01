@@ -26,6 +26,7 @@ struct Mock {
     started: Notify,
     closed: Notify,
     gate: Semaphore,
+    fail_close: bool,
 }
 impl Mock {
     fn new(permits: usize) -> Self {
@@ -37,6 +38,7 @@ impl Mock {
             started: Notify::new(),
             closed: Notify::new(),
             gate: Semaphore::new(permits),
+            fail_close: false,
         }
     }
 }
@@ -65,9 +67,35 @@ impl Backend for Mock {
         Box::pin(async move {
             self.closes.fetch_add(1, Ordering::SeqCst);
             self.closed.notify_one();
+            anyhow::ensure!(!self.fail_close, "private fixture error");
             Ok(())
         })
     }
+}
+#[tokio::test]
+async fn failed_close_is_reported_without_replaying_or_losing_a_confirmed_job() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut mock = Mock::new(1);
+    mock.fail_close = true;
+    let backend = Arc::new(mock);
+    let (_stop, rx) = watch::channel(false);
+    let (queue, worker) = Queue::open(dir.path().into(), backend.clone(), rx)?;
+    queue
+        .submit(
+            "confirmed".into(),
+            task("private prompt"),
+            Config::default(),
+        )
+        .await?;
+    backend.closed.notified().await;
+    let events = std::fs::read_to_string(dir.path().join("events.log"))?;
+    assert!(events.contains("stage=browser_cleanup_failed"));
+    assert!(!events.contains("private fixture error"));
+    assert!(worker.await?.is_err());
+    assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
+    let journal = std::fs::read_to_string(dir.path().join("journal.json"))?;
+    assert!(journal.contains("started"));
+    Ok(())
 }
 #[test]
 fn effort_aliases_and_blank_default_are_explicit() {

@@ -367,6 +367,7 @@ pub async fn run(command: Command) -> Result<()> {
                             config.profile = value;
                         }
                         "browser-binary" => {
+                            crate::dependencies::require_fork(Path::new(&value))?;
                             #[cfg(target_os = "linux")]
                             {
                                 ensure!(

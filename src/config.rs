@@ -49,6 +49,9 @@ pub struct Config {
     /// request deadline but must not change fork flags between queued jobs.
     #[serde(skip)]
     pub browser_idle_secs: Option<u64>,
+    /// The queue worker owns the only live launch permit for a batch.
+    #[serde(skip)]
+    pub helper_lease: crate::helper_guard::Lease,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -71,6 +74,7 @@ impl Default for Config {
             remote_enabled: false,
             heartbeat_secs: 60,
             browser_idle_secs: None,
+            helper_lease: Default::default(),
         }
     }
 }

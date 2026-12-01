@@ -748,6 +748,7 @@ async fn work(
     backend: Arc<dyn Backend>,
     mut stop: watch::Receiver<bool>,
 ) -> Result<()> {
+    let root = queue.state.lock().expect("queue lock").root.clone();
     let mut open_config: Option<Config> = None;
     let outcome = async {
         loop {
@@ -773,7 +774,7 @@ async fn work(
             };
             if skipped {
                 if rx.is_empty() {
-                    if let Some(config) = open_config.take() { close_bounded(backend.as_ref(), &config).await; }
+                    if let Some(config) = open_config.take() { close_bounded(&root, backend.as_ref(), &config).await?; }
                     queue.busy.store(false, Ordering::Release);
                 }
                 continue;
@@ -784,13 +785,13 @@ async fn work(
                     || previous.browser_headed != config.browser_headed
             }) {
                 let previous = open_config.take().expect("open browser configuration");
-                close_bounded(backend.as_ref(), &previous).await;
+                close_bounded(&root, backend.as_ref(), &previous).await?;
             }
             if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 queue.state.lock().expect("queue lock").finish(&id,
                     Err(anyhow::anyhow!("request expired before browser launch; nothing was submitted")), if task.is_pause() { "pause_not_attempted" } else { "failed" })?;
                 if rx.is_empty() {
-                    if let Some(config) = open_config.take() { close_bounded(backend.as_ref(), &config).await; }
+                    if let Some(config) = open_config.take() { close_bounded(&root, backend.as_ref(), &config).await?; }
                     queue.busy.store(false, Ordering::Release);
                 }
                 continue;
@@ -799,6 +800,7 @@ async fn work(
             let own_deadline = Instant::now() + Duration::from_secs(config.start_timeout_secs);
             let deadline = deadline.map_or(own_deadline, |external| external.min(own_deadline));
             config.start_timeout_secs = deadline.saturating_duration_since(Instant::now()).as_secs().max(1);
+            config.helper_lease = open_config.as_ref().map(|c| c.helper_lease.clone()).unwrap_or_default();
             open_config = Some(config.clone());
             let state = queue.state.clone();
             let progress_id = id.clone();
@@ -850,8 +852,8 @@ async fn work(
             // slow browser cleanup. The worker still serializes subsequent jobs.
             let finished = queue.state.lock().expect("queue lock").finish(&id, result, status);
             if !success || rx.is_empty() || *stop.borrow() {
-                close_bounded(backend.as_ref(), &config).await;
                 open_config = None;
+                close_bounded(&root, backend.as_ref(), &config).await?;
                 queue.busy.store(false, Ordering::Release);
             }
             finished?;
@@ -860,9 +862,11 @@ async fn work(
         Ok(())
     }.await;
     rx.close();
-    if let Some(config) = open_config {
-        close_bounded(backend.as_ref(), &config).await;
-    }
+    let cleanup = if let Some(config) = open_config {
+        close_bounded(&root, backend.as_ref(), &config).await
+    } else {
+        Ok(())
+    };
     queue.busy.store(false, Ordering::Release);
     let mut state = queue.state.lock().expect("queue lock");
     let ids: Vec<_> = state
@@ -898,8 +902,33 @@ async fn work(
     // Cleanup and final interruption records precede releasing ownership. Queue
     // clones may outlive the worker, but a stopped worker no longer owns jobs.
     state.owner.take();
-    outcome
+    outcome.and(cleanup)
 }
-async fn close_bounded(backend: &dyn Backend, config: &Config) {
-    let _ = tokio::time::timeout(Duration::from_secs(20), backend.close(config)).await;
+
+async fn close_bounded(root: &Path, backend: &dyn Backend, config: &Config) -> Result<()> {
+    let started = Instant::now();
+    crate::diagnostics::event(
+        root,
+        "browser",
+        "browser_close_requested",
+        "in_progress",
+        "none",
+        0,
+    );
+    let (stage, status) =
+        match tokio::time::timeout(Duration::from_secs(20), backend.close(config)).await {
+            Ok(Ok(())) => ("browser_close_completed", "ok"),
+            Ok(Err(_)) => ("browser_cleanup_failed", "failed"),
+            Err(_) => ("browser_close_timeout", "failed"),
+        };
+    crate::diagnostics::event(
+        root,
+        "browser",
+        stage,
+        status,
+        "none",
+        started.elapsed().as_millis() as u64,
+    );
+    ensure!(status == "ok", "browser cleanup unverified");
+    Ok(())
 }

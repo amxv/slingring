@@ -44,9 +44,13 @@ done
             for name,body,mode in entries:
                 value=body.encode();info=tarfile.TarInfo(name);info.size=len(value);info.mode=mode
                 tar.addfile(info,io.BytesIO(value))
-    def browser_fixture(self, bad_hash=False, malicious=False):
+    def browser_fixture(self, bad_hash=False, malicious=False, guarded=True):
         path=self.fixtures/ASSET
-        entries=[('./agent-browser-browse-native','#!/bin/sh\necho "agent-browser 0.41.1"\n',0o755),
+        binary = '#!/bin/sh\n'
+        if guarded:
+            binary += 'if [ "$1" = "--owned-launch-protocol" ]; then echo owned-launch-v1; exit 0; fi\n'
+        binary += 'echo "agent-browser 0.41.1"\n'
+        entries=[('./agent-browser-browse-native',binary,0o755),
                  ('./UPSTREAM_VERSION','0.41.1\n',0o644),('./LICENSE.upstream','test fixture',0o644)]
         if malicious: entries.append(('../escaped','bad',0o644))
         self.archive(path,entries)
@@ -64,6 +68,14 @@ done
         result=self.run_browser();self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((self.state/'browser/0.41.1/UPSTREAM_VERSION').read_text().strip(),'0.41.1')
         self.assertGreaterEqual(wrapper.stat().st_mtime_ns,first)
+    def test_helper_without_launch_protocol_preserves_original_install(self):
+        self.browser_fixture(guarded=False)
+        wrapper=self.state/'browser/agent-browser-browse'
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_text('original')
+        result=self.run_browser()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(wrapper.read_text(), 'original')
     def test_bad_browser_checksum_preserves_existing_wrapper(self):
         self.browser_fixture(bad_hash=True)
         wrapper=self.state/'browser/agent-browser-browse';wrapper.parent.mkdir(parents=True);wrapper.write_text('original')

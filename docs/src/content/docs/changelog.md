@@ -6,6 +6,12 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
+## 0.7.5 · 1 December 2026
+
+On macOS and with the optional Linux browser helper, Slingring now gives Chrome a guardian before launch. If the service exits before Chrome reports ready, the guardian shuts down the owned browser and reaps it. Cleanup errors are recorded separately from confirmed submissions. The Linux helper retains its temporary profile copy when exit is uncertain.
+
+Helper-backed sessions require a helper with the owned-launch protocol. The macOS installer verifies this capability before replacing a working installation.
+
 ## 0.7.4 · 17 November 2026
 
 Check the requested reasoning level again immediately before sending a new chat. If the control changed or can no longer be verified after the final authorization, leave the prepared prompt unsent. Follow-up reasoning overrides remain best effort.

@@ -1,5 +1,5 @@
 //! Isolated stock Chrome backend for Linux. No task path is wired in this candidate.
-mod group;
+use crate::helper_guard::group;
 mod guardian;
 mod receipt;
 

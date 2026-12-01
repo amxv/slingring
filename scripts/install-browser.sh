@@ -23,7 +23,8 @@ valid() {
     [ "$(cat "$candidate/UPSTREAM_VERSION" 2>/dev/null)" = "$version" ] &&
     codesign --verify --strict "$candidate/agent-browser-browse-native" >/dev/null 2>&1 &&
     [ "$(lipo -archs "$candidate/agent-browser-browse-native")" = arm64 ] &&
-    [ "$("$candidate/agent-browser-browse-native" --version)" = "agent-browser $version" ]
+    [ "$("$candidate/agent-browser-browse-native" --version)" = "agent-browser $version" ] &&
+    [ "$("$candidate/agent-browser-browse-native" --owned-launch-protocol)" = "owned-launch-v1" ]
 }
 if ! valid "$destination"; then
   echo "Installing the verified Slingring browser helper ($version)…" >&2
@@ -46,7 +47,7 @@ if ! valid "$destination"; then
   mkdir "$stage/unpacked"
   tar -xzf "$stage/$asset" -C "$stage/unpacked"
   chmod 755 "$stage/unpacked/agent-browser-browse-native"
-  valid "$stage/unpacked" || { echo 'Browser architecture, signature, or version verification failed' >&2; exit 1; }
+  valid "$stage/unpacked" || { echo 'Browser architecture, signature, version, or owned-launch protocol verification failed' >&2; exit 1; }
   if [ -e "$destination" ]; then
     echo 'Existing managed browser failed verification; refusing to overwrite it. Move the browser version directory aside and retry.' >&2; exit 1
   fi
