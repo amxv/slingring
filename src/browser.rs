@@ -20,6 +20,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use {std::process::Stdio, tokio::net::TcpStream};
 
+#[path = "helper_exit.rs"]
+mod helper_exit;
+
 pub fn install_extension(root: &Path) -> Result<PathBuf> {
     native::assets(root)
 }
@@ -206,7 +209,7 @@ fn owned_profile_from_command(command: &str, headed: bool) -> Result<PathBuf> {
     Ok(directory)
 }
 impl Cdp {
-    async fn owned_profile(&mut self, headed: bool) -> Result<PathBuf> {
+    async fn owned_profile(&mut self, headed: bool) -> Result<(PathBuf, Value)> {
         let info = self
             .call("SystemInfo.getProcessInfo", json!({}), None)
             .await?;
@@ -223,11 +226,9 @@ impl Cdp {
             .context("browser PID missing")?;
         trace(&format!("browser_pid={pid}"));
         #[cfg(target_os = "linux")]
-        {
-            crate::browser_linux::verify_helper(pid as u32, headed, &config::root()?)
-        }
+        let profile = crate::browser_linux::verify_helper(pid as u32, headed, &config::root()?)?;
         #[cfg(not(target_os = "linux"))]
-        {
+        let profile = {
             let output = tokio::process::Command::new("/bin/ps")
                 .args(["-p", &pid.to_string(), "-o", "command="])
                 .stdin(Stdio::null())
@@ -238,8 +239,9 @@ impl Cdp {
                 "could not inspect owned browser process"
             );
             let command = String::from_utf8(output.stdout)?;
-            owned_profile_from_command(&command, headed)
-        }
+            owned_profile_from_command(&command, headed)?
+        };
+        Ok((profile, info))
     }
     async fn connect(endpoint: &str) -> Result<Self> {
         let url = url::Url::parse(endpoint)?;
@@ -543,6 +545,7 @@ pub async fn run_authorized(
             )
         }
     } else {
+        helper_exit::begin(&root).await?;
         if let Err(error) = agent(config, &["open", "about:blank"]).await {
             // This is strictly before extension installation and before ChatGPT is
             // opened. A stale runner/socket may be recreated once without any risk
@@ -550,11 +553,16 @@ pub async fn run_authorized(
             progress(launch_stage(&error, false));
             trace("retry_blank_browser_launch");
             progress("browser_retry_cleanup");
-            let _ = tokio::time::timeout(Duration::from_secs(20), close(config)).await;
+            tokio::time::timeout(Duration::from_secs(20), close(config))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or_else(|| failure("browser_cleanup_unverified", false, None))?;
             progress("browser_retry");
             #[cfg(target_os = "linux")]
             crate::browser_helper::ensure_copy(&root)
                 .map_err(|_| failure("linux_profile_copy_failed", false, None))?;
+            helper_exit::begin(&root).await?;
             if let Err(error) = agent(config, &["open", "about:blank"]).await {
                 progress(launch_stage(&error, true));
                 return Err(failure("browser_start_failed", false, None));
@@ -577,10 +585,16 @@ pub async fn run_authorized(
                 &serde_json::to_vec(&endpoint)?,
             )?;
         }
-        let browser_data = cdp
+        let (browser_data, info) = cdp
             .owned_profile(config.browser_headed)
             .await
             .map_err(|_| failure("isolated_profile_unverified", false, None))?;
+        helper_exit::observe(
+            &root,
+            &info,
+            endpoint["cdpUrl"].as_str().context("endpoint missing")?,
+        )
+        .await?;
         (cdp, browser_data)
     };
     progress("native_registration");
@@ -854,14 +868,14 @@ pub async fn close(config: &Config) -> Result<()> {
         if !crate::browser_helper::selected(config) {
             return crate::browser_stock::close_task().await;
         }
-        // Close the named helper session first; the private copy is removed
-        // only after its browser exited, and is recreated on the next launch.
-        let closed = agent(config, &["close"]).await.map(|_| ());
-        let removed = config::root().and_then(|root| crate::browser_helper::remove_copy(&root));
-        closed.and(removed)
     }
-    #[cfg(not(target_os = "linux"))]
-    agent(config, &["close"]).await.map(|_| ())
+    let root = config::root()?;
+    if !helper_exit::close(&root, config).await? {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    crate::browser_helper::remove_copy(&root)?;
+    Ok(())
 }
 
 #[cfg(test)]

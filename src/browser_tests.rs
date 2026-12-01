@@ -256,7 +256,10 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
             .to_string_lossy()
             .starts_with("slingring-browser-smoke")
     );
-    let profile = tempfile::tempdir().unwrap();
+    let profile = tempfile::Builder::new()
+        .prefix("agent-browser-profile-smoke-")
+        .tempdir()
+        .unwrap();
     // Optional, explicit metadata-only integration check. Never print updater
     // history; compare only new process events attributed to our browser PID.
     let updater_history = std::env::var_os("SLINGRING_TEST_UPDATER_HISTORY")
@@ -271,10 +274,13 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
         ..Config::default()
     };
     let result: Result<()> = async {
+        helper_exit::begin(&root).await?;
         agent(&config, &["open", "about:blank"]).await?;
         let endpoint = agent(&config, &["get", "cdp-url"]).await?;
         let mut cdp =
             Cdp::connect(endpoint["cdpUrl"].as_str().context("endpoint missing")?).await?;
+        let (_, info) = cdp.owned_profile(false).await?;
+        helper_exit::observe(&root, &info, endpoint["cdpUrl"].as_str().unwrap()).await?;
         // Chrome 156's updater scheduler first runs 19 seconds after startup.
         // Cover that delayed path, not just immediate app cloning. Do not
         // inspect page content or enable Runtime.
