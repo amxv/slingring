@@ -102,6 +102,7 @@ pub(super) async fn begin(root: &Path, config: &Config) -> Result<()> {
     }
     // Older helpers ignore unknown environment variables. Require a positive
     // no-browser capability probe before giving the launcher a live permit.
+    crate::dependencies::require_fork(Path::new(&config.browser_binary))?;
     let probe = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::process::Command::new(&config.browser_binary)

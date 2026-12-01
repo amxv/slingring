@@ -64,3 +64,26 @@ fn invalid_modes_do_not_change_saved_configuration_or_launch_service() {
     }
     assert!(!home.path().join("slingring.sock").exists());
 }
+
+#[test]
+fn configuring_upstream_agent_browser_is_rejected_without_changing_config() {
+    let home = tempfile::tempdir().unwrap();
+    Config::default().save(home.path()).unwrap();
+    let before = std::fs::read(home.path().join("config.json")).unwrap();
+    let upstream = home.path().join("agent-browser");
+    std::fs::write(&upstream, b"fixture").unwrap();
+    cli(
+        home.path(),
+        &[
+            "config",
+            "set",
+            "browser-binary",
+            upstream.to_str().unwrap(),
+        ],
+    )
+    .failure();
+    assert_eq!(
+        before,
+        std::fs::read(home.path().join("config.json")).unwrap()
+    );
+}

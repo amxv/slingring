@@ -74,12 +74,7 @@ async fn agent_at(
     args: &[&str],
     executable: Option<&Path>,
 ) -> Result<Value> {
-    ensure!(
-        Path::new(&config.browser_binary)
-            .file_name()
-            .is_none_or(|name| name != "agent-browser"),
-        "upstream agent-browser is not an allowed fallback"
-    );
+    crate::dependencies::require_fork(Path::new(&config.browser_binary))?;
     let name = config
         .helper_lease
         .path()

@@ -63,12 +63,7 @@ pub(crate) fn resolve(configured: &str) -> Result<PathBuf> {
         found.is_file(),
         "configured browser helper is missing or not a file"
     );
-    ensure!(
-        found
-            .file_name()
-            .is_some_and(|name| name != "agent-browser"),
-        "upstream agent-browser is not an allowed fallback"
-    );
+    crate::dependencies::require_fork(&found)?;
     Ok(found)
 }
 
