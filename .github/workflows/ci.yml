@@ -34,6 +34,12 @@ on:
       - "extension/**"
       - "apps/menubar/**"
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS image for the desktop lifecycle test
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 
 permissions:
   contents: read
@@ -47,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: ["${{ inputs.macos_runner || 'macos-15' }}", ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout

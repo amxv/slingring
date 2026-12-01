@@ -85,11 +85,11 @@ async fn agent_at(
         .path()
         .as_ref()
         .map_or_else(|| session(root), |path| session(path));
-    #[cfg(all(target_os = "linux", not(test)))]
+    #[cfg(target_os = "linux")]
     let profile = crate::browser_helper::copy_path(root)?
         .to_string_lossy()
         .into_owned();
-    #[cfg(any(not(target_os = "linux"), test))]
+    #[cfg(not(target_os = "linux"))]
     let profile = config.profile.clone();
     let idle = format!(
         "{}s",

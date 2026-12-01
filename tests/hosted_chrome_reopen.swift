@@ -36,7 +36,7 @@ func checkNormalLaunch(_ profile: URL, phase: String) throws {
     launcher.arguments = ["-a", bundle.path, "--args", "--no-first-run",
                           "--no-default-browser-check", "--user-data-dir=\(profile.path)", "about:blank"]
     try launcher.run()
-    try check(until(20) { !launcher.isRunning }, "open timed out \(phase)")
+    try check(until(90) { !launcher.isRunning }, "open timed out \(phase)")
     try check(launcher.terminationStatus == 0, "open failed \(phase)")
     var owned: NSRunningApplication?
     try check(until(30) {

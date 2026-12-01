@@ -407,3 +407,47 @@ async fn validated_success_is_immediate_even_when_native_and_cdp_cleanup_stall()
         assert_eq!(result.evidence, "thinking");
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires an explicitly selected guarded helper and system Chrome on a Linux desktop"]
+async fn real_linux_helper_retires_its_observed_browser_and_copy() -> Result<()> {
+    crate::browser_linux::preflight()?;
+    let root = config::root()?.canonicalize()?;
+    ensure!(
+        root.starts_with(std::env::temp_dir().canonicalize()?)
+            && root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("slingring-browser-smoke.")),
+        "smoke test requires a disposable state directory"
+    );
+    config::private_dir(&root.join("stock-chrome-profile"))?;
+    config::atomic(
+        &root.join("stock-chrome-configured"),
+        b"dedicated-stock-v1\n",
+    )?;
+    let copy = crate::browser_helper::ensure_copy(&root)?;
+    let config = Config {
+        browser_binary: std::env::var("SLINGRING_TEST_BROWSER")?,
+        ..Config::default()
+    };
+    helper_exit::begin(&root, &config).await?;
+    let result = async {
+        agent(&config, &["open", "about:blank"]).await?;
+        let endpoint = agent(&config, &["get", "cdp-url"]).await?;
+        let endpoint = endpoint["cdpUrl"]
+            .as_str()
+            .context("missing browser endpoint")?;
+        let mut cdp = Cdp::connect(endpoint).await?;
+        let (observed, info) = cdp.owned_profile(false).await?;
+        ensure!(observed == copy, "unexpected helper profile");
+        helper_exit::observe(&root, &config, &info, endpoint).await
+    }
+    .await;
+    let closed = close(&config).await;
+    result?;
+    closed?;
+    ensure!(!copy.try_exists()?, "helper profile survived close");
+    Ok(())
+}
