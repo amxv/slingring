@@ -6,7 +6,7 @@ use rustix::process::{
 use std::{
     io,
     os::unix::process::CommandExt,
-    process::{Child, Command, ExitStatus},
+    process::{Child, Command},
     thread,
     time::{Duration, Instant},
 };
@@ -76,7 +76,11 @@ impl GroupLease {
     }
 
     /// Consume the direct child only after an observed ordinary exit.
-    pub(super) fn reap_without_signal(&mut self, budget: Duration) -> io::Result<ExitStatus> {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reap_without_signal(
+        &mut self,
+        budget: Duration,
+    ) -> io::Result<std::process::ExitStatus> {
         let deadline = Instant::now() + budget;
         while self.observe()?.is_none() {
             if Instant::now() >= deadline {

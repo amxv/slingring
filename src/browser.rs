@@ -63,7 +63,9 @@ async fn agent(config: &Config, args: &[&str]) -> Result<Value> {
     #[cfg(target_os = "linux")]
     let executable = Some(Path::new(crate::browser_linux::CHROME));
     #[cfg(not(target_os = "linux"))]
-    let executable = None;
+    let executable = Some(Path::new(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ));
     agent_at(&config::root()?, config, args, executable).await
 }
 async fn agent_at(
@@ -78,7 +80,11 @@ async fn agent_at(
             .is_none_or(|name| name != "agent-browser"),
         "upstream agent-browser is not an allowed fallback"
     );
-    let name = session(root);
+    let name = config
+        .helper_lease
+        .path()
+        .as_ref()
+        .map_or_else(|| session(root), |path| session(path));
     #[cfg(all(target_os = "linux", not(test)))]
     let profile = crate::browser_helper::copy_path(root)?
         .to_string_lossy()
@@ -107,6 +113,7 @@ async fn agent_at(
         crate::browser_linux::prepare(root, &mut command)?;
         command
     };
+    config.helper_lease.configure(&mut command)?;
     // The persisted application setting owns visibility, not a daemon's
     // inherited shell environment. Fork defaults retain fingerprint settings.
     command.env_remove("AGENT_BROWSER_HEADED");
@@ -545,7 +552,7 @@ pub async fn run_authorized(
             )
         }
     } else {
-        helper_exit::begin(&root).await?;
+        helper_exit::begin(&root, config).await?;
         if let Err(error) = agent(config, &["open", "about:blank"]).await {
             // This is strictly before extension installation and before ChatGPT is
             // opened. A stale runner/socket may be recreated once without any risk
@@ -562,7 +569,7 @@ pub async fn run_authorized(
             #[cfg(target_os = "linux")]
             crate::browser_helper::ensure_copy(&root)
                 .map_err(|_| failure("linux_profile_copy_failed", false, None))?;
-            helper_exit::begin(&root).await?;
+            helper_exit::begin(&root, config).await?;
             if let Err(error) = agent(config, &["open", "about:blank"]).await {
                 progress(launch_stage(&error, true));
                 return Err(failure("browser_start_failed", false, None));
@@ -591,6 +598,7 @@ pub async fn run_authorized(
             .map_err(|_| failure("isolated_profile_unverified", false, None))?;
         helper_exit::observe(
             &root,
+            config,
             &info,
             endpoint["cdpUrl"].as_str().context("endpoint missing")?,
         )

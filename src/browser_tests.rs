@@ -274,13 +274,13 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
         ..Config::default()
     };
     let result: Result<()> = async {
-        helper_exit::begin(&root).await?;
+        helper_exit::begin(&root, &config).await?;
         agent(&config, &["open", "about:blank"]).await?;
         let endpoint = agent(&config, &["get", "cdp-url"]).await?;
         let mut cdp =
             Cdp::connect(endpoint["cdpUrl"].as_str().context("endpoint missing")?).await?;
         let (_, info) = cdp.owned_profile(false).await?;
-        helper_exit::observe(&root, &info, endpoint["cdpUrl"].as_str().unwrap()).await?;
+        helper_exit::observe(&root, &config, &info, endpoint["cdpUrl"].as_str().unwrap()).await?;
         // Chrome 156's updater scheduler first runs 19 seconds after startup.
         // Cover that delayed path, not just immediate app cloning. Do not
         // inspect page content or enable Runtime.

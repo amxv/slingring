@@ -89,6 +89,10 @@ jobs:
           bash apps/menubar/build.sh "$PWD/tmp/ci/Slingring.app" arm64 "$version"
           tmp/ci/Slingring.app/Contents/MacOS/slingring-menubar --check
 
+      - name: Verify normal Chrome opens after an interrupted headless launch
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        run: swift tests/hosted_chrome_reopen.swift "$PWD/target/debug/slingring"
+
   web-components:
     runs-on: ubuntu-latest
     steps:

@@ -89,19 +89,42 @@ fn previous(root: &Path) -> Result<Option<Processes>> {
 
 /// Called under the serial queue's owner lock. Only retire stale observations
 /// after the kernel reports every sampled process absent.
-pub(super) async fn begin(root: &Path) -> Result<()> {
+pub(super) async fn begin(root: &Path, config: &Config) -> Result<()> {
     let mut slot = ACTIVE.lock().await;
-    if let Some(session) = slot.as_ref() {
+    if let Some(session) = slot.as_ref()
+        && config.helper_lease.path().is_some()
+    {
         ensure!(
             session.root == root.canonicalize()?,
             "different helper owner"
         );
         return Ok(());
     }
+    // Older helpers ignore unknown environment variables. Require a positive
+    // no-browser capability probe before giving the launcher a live permit.
+    let probe = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new(&config.browser_binary)
+            .arg("--owned-launch-protocol")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    ensure!(
+        probe.status.success() && probe.stdout == b"owned-launch-v1\n",
+        "browser helper upgrade required"
+    );
+    crate::helper_guard::recover(root).await?;
     if let Some(prior) = previous(root)? {
         ensure!(prior.all_exited()?, "prior helper browser exit unverified");
         std::fs::remove_file(root.join(RECORD))?;
     }
+    let generation = config.helper_lease.begin(root).await?;
+    #[cfg(target_os = "linux")]
+    let profile = Some(crate::browser_helper::copy_path(root)?);
+    #[cfg(not(target_os = "linux"))]
+    let profile = None;
+    crate::helper_guard::policy(&generation, config.browser_headed, profile)?;
     *slot = Some(Session {
         root: root.canonicalize()?,
         endpoint: None,
@@ -121,20 +144,39 @@ fn record(root: &Path, mut snapshot: Processes) -> Result<()> {
     config::atomic(&root.join(RECORD), &serde_json::to_vec(&snapshot)?)
 }
 
-pub(super) async fn observe(root: &Path, info: &Value, endpoint: &str) -> Result<()> {
+pub(super) async fn observe(
+    root: &Path,
+    config: &Config,
+    info: &Value,
+    endpoint: &str,
+) -> Result<()> {
     let mut slot = ACTIVE.lock().await;
     let canonical = root.canonicalize()?;
     let session = slot
         .as_mut()
         .filter(|s| s.root == canonical)
         .context("helper launch missing")?;
-    record(root, Processes::from_cdp(info)?)?;
+    let processes = Processes::from_cdp(info)?;
+    let generation = config
+        .helper_lease
+        .path()
+        .context("missing helper generation")?;
+    ensure!(
+        config::read_private(&generation.join("browser"), 16)?
+            == processes.browser.to_string().as_bytes()
+            && generation.join("pending").try_exists()?,
+        "CDP browser is outside the guarded generation"
+    );
+    record(root, processes)?;
     session.endpoint = Some(endpoint.to_owned());
     Ok(())
 }
 
 pub(super) async fn close(root: &Path, config: &Config) -> Result<bool> {
     let mut slot = ACTIVE.lock().await;
+    if config.helper_lease.path().is_none() {
+        return Ok(false);
+    }
     let Some(session) = slot.as_ref() else {
         return Ok(false);
     };
@@ -170,17 +212,32 @@ pub(super) async fn close(root: &Path, config: &Config) -> Result<bool> {
         )
         .await;
     }
-    let receipt = previous(root)?.context("helper process exit unverified")?;
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while !receipt.all_exited()? {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        Ok::<_, anyhow::Error>(())
-    })
-    .await
-    .context("observed browser processes still present")??;
-    ensure!(acknowledged, "helper session close unacknowledged");
-    std::fs::remove_file(root.join(RECORD))?;
+    let generation = config
+        .helper_lease
+        .revoke()
+        .context("helper lease missing")?;
+    crate::helper_guard::retire(&generation).await?;
+    if let Some(receipt) = previous(root)? {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !receipt.all_exited()? {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await
+        .context("observed browser processes still present")??;
+        std::fs::remove_file(root.join(RECORD))?;
+    }
+    if !acknowledged {
+        crate::diagnostics::event(
+            root,
+            "browser",
+            "browser_close_unacknowledged",
+            "recovered",
+            "guardian_exit",
+            0,
+        );
+    }
     slot.take();
     Ok(true)
 }

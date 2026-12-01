@@ -800,6 +800,7 @@ async fn work(
             let own_deadline = Instant::now() + Duration::from_secs(config.start_timeout_secs);
             let deadline = deadline.map_or(own_deadline, |external| external.min(own_deadline));
             config.start_timeout_secs = deadline.saturating_duration_since(Instant::now()).as_secs().max(1);
+            config.helper_lease = open_config.as_ref().map(|c| c.helper_lease.clone()).unwrap_or_default();
             open_config = Some(config.clone());
             let state = queue.state.clone();
             let progress_id = id.clone();
