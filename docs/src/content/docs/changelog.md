@@ -6,11 +6,17 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
-## 0.7.5 · 1 December 2026
+## 0.7.5 · 8 December 2026
 
 On macOS and with the optional Linux browser helper, Slingring now gives Chrome a guardian before launch. If the service exits before Chrome reports ready, the guardian shuts down the owned browser and reaps it. Cleanup errors are recorded separately from confirmed submissions. The Linux helper retains its temporary profile copy when exit is uncertain.
 
 Helper-backed sessions require a helper with the owned-launch protocol, first published in `agent-browser-browse` 0.45.0-1. The macOS helper pin moves from 0.41.1 to 0.45.0-1, and the installer verifies the protocol before replacing a working installation. On Linux, upgrade a separately installed helper to 0.45.0-1 before upgrading Slingring.
+
+On macOS, tasks no longer start signed out with Chrome 158 or later. Chrome 158 gives each non-default browser data folder its own keychain key and deletes the copied profile's cookies at startup; the isolated browser now keeps the profile's original key.
+
+ChatGPT now reloads a page once at startup with account-refresh parameters. Follow-ups no longer refuse to send because of that reload, and a new chat whose page is replaced while it is being prepared is prepared once more on the replacement before anything is sent.
+
+On macOS, when the Slingring LaunchAgent is enabled, local CLI and MCP submissions start that service instead of a daemon under the calling app, so a Full Disk Access grant for the service applies to every task.
 
 ## 0.7.4 · 17 November 2026
 

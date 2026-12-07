@@ -145,8 +145,13 @@ async fn agent_at(
             // wakes the global updater, which can modify installed Chrome and
             // inherit Slingring's responsibility. Normal Chrome's updater,
             // launchd jobs, update policy and signature checks stay unchanged.
+            // Chrome 158+ on macOS gives every non-default user-data-dir its
+            // own keychain key, so the copied profile's cookies cannot be
+            // decrypted and Chrome deletes them at startup (signed out). The
+            // copy is the selected profile's own data, so it keeps using the
+            // key that profile's cookies were encrypted with.
             "--args",
-            "--disable-features=MediaRouter,MacAppCodeSignClone,--disable-default-apps,--disable-updater-scheduler",
+            "--disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection,--disable-default-apps,--disable-updater-scheduler",
             "--json",
         ])
         .args(args)

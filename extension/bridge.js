@@ -12,6 +12,8 @@ let interstitialSeen=false;
 let submitted=false;
 let finished=false;
 let previousCount=null;
+let readyDocuments=0;
+let readyWaiter=null;
 const waits=new Map();
 const next=(type,timeout=180000)=>new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>{waits.delete(type);reject(Error("native_timeout"));},timeout);
@@ -19,6 +21,18 @@ const next=(type,timeout=180000)=>new Promise((resolve,reject)=>{
 });
 function failWaits() { for(const wait of waits.values())wait.reject(Error("native_disconnected"));waits.clear(); }
 const safeCode=e=>/^[a-z_]+$/.test(e?.message||"")?e.message:"extension_failed";
+// ChatGPT reloads a page once at startup with these account-refresh parameters,
+// then restores the clean URL in place. Chrome keeps reporting the loaded URL
+// as the sender, so only these two parameters are ignored when matching it.
+const STARTUP_PARAMS=new Set(['refresh_account','startup_account_refresh']);
+function senderAt(url,expected) {
+  if(typeof url!=='string' || typeof expected!=='string')return false;
+  if(url===expected)return true;
+  let parsed;try{parsed=new URL(url);}catch{return false;}
+  if(parsed.hash || !parsed.search || ![...parsed.searchParams.keys()].every(key=>STARTUP_PARAMS.has(key)))return false;
+  parsed.search='';
+  return parsed.href===expected;
+}
 const canonical=url=>typeof url==="string" && /^https:\/\/chatgpt\.com\/c\/[a-zA-Z0-9-]{1,128}(?![\s\S])/.test(url);
 const EFFORTS=new Set(['Instant','Medium','High','Extra High','Pro']);
 const EFFORT_KINDS=new Set(['known','missing','ambiguous','unrecognized']);
@@ -54,6 +68,30 @@ function readyFor(url,deadline) {
     throw error;
   });
 }
+// ChatGPT can replace the whole document while prepare runs (selecting Chat
+// mode does). The replaced script's channel closes before anything was
+// authorized, since prepare never sends. Retry prepare once on the
+// replacement, whose own script repeats every URL, readiness and draft guard.
+const documentReplaced=error=>/message channel closed|Receiving end does not exist/i.test(error?.message||"");
+function replacementReady(documents,deadline) {
+  const remaining=Math.min(20000,deadline-Date.now()-5000);
+  if(remaining<=0)return Promise.reject(Error('deadline_before_submission'));
+  return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{readyWaiter=null;reject(Error('chat_document_timeout'));},remaining);
+    readyWaiter=()=>{if(readyDocuments>documents){clearTimeout(timer);readyWaiter=null;resolve();}};
+    readyWaiter();
+  });
+}
+async function prepare(data,deadline) {
+  const documents=readyDocuments;
+  try {
+    return await content("prepare",data);
+  } catch(error) {
+    if(submitted || !documentReplaced(error))throw error;
+    await replacementReady(documents,deadline);
+    return await content("prepare",data);
+  }
+}
 async function content(action,data) {
   const reply=await chrome.tabs.sendMessage(tabId,{kind:"slingring",action,id:job,...data});
   if(!reply?.ok){submitted ||= !!reply?.submitted;const e=Error(reply?.code||"content_script_failed");e.url=canonical(reply?.url)?reply.url:null;throw e;}
@@ -63,24 +101,25 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
   if(message?.kind!=="slingring" || sender.id!==chrome.runtime.id || sender.tab?.id!==tabId || sender.frameId!==0 ||
       !sender.url?.startsWith("https://chatgpt.com/"))return false;
   if(message.event==="security_check") {
-    if(sender.url===readyUrl && waits.has("content_ready")) interstitialSeen=true;
+    if(senderAt(sender.url,readyUrl) && waits.has("content_ready")) interstitialSeen=true;
     return false;
   }
   if(message.event==="ready") {
-    if(sender.url!==readyUrl)return false;
+    readyDocuments++;readyWaiter?.();
+    if(!senderAt(sender.url,readyUrl))return false;
     const wait=waits.get("content_ready");if(wait){waits.delete("content_ready");wait.resolve({});}return false;
   }
   if(message.event==='progress' && message.id===job && !finished && stages.has(message.stage) &&
-      (!targetUrl || sender.url===targetUrl)) {
+      (!targetUrl || senderAt(sender.url,targetUrl))) {
     progress(message.stage);return false;
   }
   if(message.event==='composer_state' && message.id===job && !finished &&
-      (!targetUrl || sender.url===targetUrl) &&
+      (!targetUrl || senderAt(sender.url,targetUrl)) &&
       ['missing','hidden','ambiguous','disabled','ready'].includes(message.state)) {
     native.postMessage({type:'composer_state',job,state:message.state});return false;
   }
   if(message.event==='effort_state' && message.id===job && !finished &&
-      (!targetUrl || sender.url===targetUrl) && EFFORTS.has(message.expected) &&
+      (!targetUrl || senderAt(sender.url,targetUrl)) && EFFORTS.has(message.expected) &&
       (message.observed===null || EFFORTS.has(message.observed)) &&
       EFFORT_KINDS.has(message.kind) && EFFORT_PHASES.has(message.phase)) {
     native.postMessage({type:'effort_state',job,phase:message.phase,
@@ -92,7 +131,7 @@ chrome.runtime.onMessage.addListener((message,sender,reply)=>{
     native.postMessage({type:"conversation",job,url:message.url});return false;
   }
   if(message.event!=="will_submit" || message.id!==job || submitted || finished)return false;
-  if(targetUrl && sender.url!==targetUrl){reply({ok:false});return false;}
+  if(targetUrl && !senderAt(sender.url,targetUrl)){reply({ok:false});return false;}
   if(!Number.isInteger(message.previous_count) || message.previous_count<0 ||
       message.previous_count>10000){reply({ok:false});return false;}
   previousCount=message.previous_count;
@@ -153,8 +192,8 @@ async function run() {
     const own=await chrome.tabs.getCurrent();if(own?.id)await chrome.tabs.remove(own.id);
     return;
   }
-  const prepared=await content("prepare",{prompt:task.prompt,effort:task.effort,image_count:task.image_count,
-    chatgpt_url:targetUrl,timeout_ms:task.timeout_ms,deadline_ms:task.deadline_ms});
+  const prepared=await prepare({prompt:task.prompt,effort:task.effort,image_count:task.image_count,
+    chatgpt_url:targetUrl,timeout_ms:task.timeout_ms,deadline_ms:task.deadline_ms},deadline);
   if(task.image_count){
     const uploaded=next("uploaded",45000);
     native.postMessage({type:"upload",job,selector:prepared.upload_selector});

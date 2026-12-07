@@ -218,7 +218,7 @@ for argument do
   case "$argument" in
     --pin-tab) pinned=true;;
     --no-webmcp) webmcp=true;;
-    --disable-features=MediaRouter,MacAppCodeSignClone,--disable-default-apps,--disable-updater-scheduler) features=true;;
+    --disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection,--disable-default-apps,--disable-updater-scheduler) features=true;;
     --user-agent|--executable-path) exit 9;;
   esac
 done
@@ -314,7 +314,7 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
             .await?;
         let command = String::from_utf8(command.stdout)?;
         ensure!(
-            command.contains("--disable-features=MediaRouter,MacAppCodeSignClone")
+            command.contains("--disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection")
                 && command
                     .split_whitespace()
                     .any(|arg| arg == "--disable-updater-scheduler")
