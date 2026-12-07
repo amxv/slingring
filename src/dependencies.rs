@@ -29,7 +29,7 @@ pub(crate) fn require_fork(path: &Path) -> Result<()> {
 #[cfg(target_os = "linux")]
 pub const VERSION: &str = "system-chrome-stable";
 #[cfg(not(target_os = "linux"))]
-pub const VERSION: &str = "0.41.1";
+pub const VERSION: &str = "0.45.0-1";
 #[cfg(not(target_os = "linux"))]
 const INSTALLER: &str = include_str!("../scripts/install-browser.sh");
 

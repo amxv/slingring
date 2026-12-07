@@ -10,7 +10,7 @@ summary: Release status and user-visible changes.
 
 On macOS and with the optional Linux browser helper, Slingring now gives Chrome a guardian before launch. If the service exits before Chrome reports ready, the guardian shuts down the owned browser and reaps it. Cleanup errors are recorded separately from confirmed submissions. The Linux helper retains its temporary profile copy when exit is uncertain.
 
-Helper-backed sessions require a helper with the owned-launch protocol. The macOS installer verifies this capability before replacing a working installation.
+Helper-backed sessions require a helper with the owned-launch protocol, first published in `agent-browser-browse` 0.45.0-1. The macOS helper pin moves from 0.41.1 to 0.45.0-1, and the installer verifies the protocol before replacing a working installation. On Linux, upgrade a separately installed helper to 0.45.0-1 before upgrading Slingring.
 
 ## 0.7.4 · 17 November 2026
 
