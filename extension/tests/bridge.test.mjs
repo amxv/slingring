@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../bridge.js',import.meta.url),'utf8');
 const target='https://chatgpt.com/c/existing-conversation';
 const bootstrap='about:blank#slingring-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 async function run({task={},resultUrl=target,senderUrl=target,prepareError=null,tabUrl=bootstrap,initialBlank=false,
-  submitError=null,recoverError=null,pauseError=null,pauseStatus="stopped",pauseEvidence="completion_controls",navigationEvents=null}={}) {
+  submitError=null,recoverError=null,pauseError=null,pauseStatus="stopped",pauseEvidence="completion_controls",navigationEvents=null,replacePrepare=0,replacementReady=true}={}) {
   const page=new JSDOM('<body></body>',{url:'chrome-extension://test-extension/bridge.html#token=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa&job=test-job',runScripts:'outside-only'});
   const w=page.window,events=[],navigations=[],contentRequests=[],removed=[],order=[];
   let nativeListener,runtimeListener,resolve,updatedListener,tabCommitted=!initialBlank;
@@ -48,6 +48,11 @@ async function run({task={},resultUrl=target,senderUrl=target,prepareError=null,
     sendMessage:async (id,message)=>{
       assert.equal(id,5);contentRequests.push(message);order.push(message.action);
       if(message.action==='pause')return pauseError ? {ok:false,code:pauseError} : {ok:true,url:resultUrl,status:pauseStatus,evidence:pauseEvidence};
+      if(message.action==='prepare' && replacePrepare>0) {
+        replacePrepare--;
+        if(replacementReady)w.queueMicrotask(()=>runtimeListener({kind:'slingring',event:'ready'},{...sender,url:currentUrl},()=>{}));
+        throw new Error('A listener indicated an asynchronous response by returning true, but the message channel closed before a response was received');
+      }
       if(message.action==='prepare')return prepareError ? {ok:false,code:prepareError,submitted:false} :
         {ok:true,effort:task.effort??null,upload_selector:'input[type="file"][multiple]'};
       if(message.action==='recover')return recoverError ? {ok:false,code:recoverError,submitted:true,url:currentUrl} :
@@ -222,4 +227,38 @@ test('continues normally when a real document replaces an interstitial',async()=
   const r=await run({navigationEvents:[['security_check',{}],['ready',{}]]});
   assert.equal(r.terminal.type,'released');
   assert.deepEqual(r.contentRequests.map(m=>m.action),['prepare','submit']);
+});
+
+test('a document replaced during new-task prepare is prepared once more on its replacement before any Send',async()=>{
+  const r=await run({task:{chatgpt_url:null},senderUrl:'https://chatgpt.com/',replacePrepare:1});
+  assert.deepEqual(r.order,['navigate:https://chatgpt.com/','prepare','prepare','submit']);
+  assert.equal(r.events.filter(e=>e.type==='will_submit').length,1);
+  assert.equal(r.terminal.type,'released');
+});
+
+test('prepare is retried only once and never without a replacement document',async()=>{
+  const twice=await run({task:{chatgpt_url:null},senderUrl:'https://chatgpt.com/',replacePrepare:2});
+  assert.deepEqual(twice.order,['navigate:https://chatgpt.com/','prepare','prepare']);
+  assert.equal(twice.terminal.type,'failed');assert.equal(twice.terminal.submitted,false);
+  assert.equal(twice.events.some(e=>e.type==='will_submit'),false);
+  const lost=await run({task:{chatgpt_url:null,deadline_ms:Date.now()+5400},senderUrl:'https://chatgpt.com/',
+    replacePrepare:1,replacementReady:false});
+  assert.deepEqual(lost.order,['navigate:https://chatgpt.com/','prepare']);
+  assert.equal(lost.terminal.code,'chat_document_timeout');assert.equal(lost.terminal.submitted,false);
+});
+
+test('startup account-refresh parameters on the sender URL still match the exact follow-up target',async()=>{
+  const r=await run({senderUrl:target+'?refresh_account=true&startup_account_refresh=true'});
+  assert.deepEqual(r.order,[`navigate:${target}`,'prepare','submit']);
+  assert.equal(r.events.filter(e=>e.type==='will_submit').length,1);
+  assert.equal(r.terminal.type,'released');
+});
+
+test('any other query, fragment or path on the sender URL is not the follow-up target',async()=>{
+  for(const senderUrl of [target+'?refresh_account=true&model=x',target+'?other=1',target+'?refresh_account=true#x',
+    target+'/extra?refresh_account=true','https://chatgpt.com/c/other?refresh_account=true']) {
+    const r=await run({senderUrl});
+    assert.equal(r.terminal.code,'submission_not_authorized',senderUrl);assert.equal(r.terminal.submitted,false);
+    assert.equal(r.events.filter(e=>e.type==='will_submit').length,0);
+  }
 });

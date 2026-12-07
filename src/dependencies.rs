@@ -13,10 +13,23 @@ use std::{
     process::{Command, Stdio},
 };
 
+/// Reject upstream before probing or executing a configured helper.
+pub(crate) fn require_fork(path: &Path) -> Result<()> {
+    anyhow::ensure!(
+        path.file_name().is_some_and(|name| name != "agent-browser")
+            && !(path.is_absolute()
+                && path
+                    .canonicalize()
+                    .is_ok_and(|p| p.file_name().is_some_and(|n| n == "agent-browser"))),
+        "Slingring requires agent-browser-browse; upstream agent-browser is unsupported"
+    );
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 pub const VERSION: &str = "system-chrome-stable";
 #[cfg(not(target_os = "linux"))]
-pub const VERSION: &str = "0.41.1";
+pub const VERSION: &str = "0.45.0-1";
 #[cfg(not(target_os = "linux"))]
 const INSTALLER: &str = include_str!("../scripts/install-browser.sh");
 

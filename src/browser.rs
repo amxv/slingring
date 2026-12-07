@@ -20,6 +20,9 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use {std::process::Stdio, tokio::net::TcpStream};
 
+#[path = "helper_exit.rs"]
+mod helper_exit;
+
 pub fn install_extension(root: &Path) -> Result<PathBuf> {
     native::assets(root)
 }
@@ -60,7 +63,9 @@ async fn agent(config: &Config, args: &[&str]) -> Result<Value> {
     #[cfg(target_os = "linux")]
     let executable = Some(Path::new(crate::browser_linux::CHROME));
     #[cfg(not(target_os = "linux"))]
-    let executable = None;
+    let executable = Some(Path::new(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    ));
     agent_at(&config::root()?, config, args, executable).await
 }
 async fn agent_at(
@@ -69,18 +74,17 @@ async fn agent_at(
     args: &[&str],
     executable: Option<&Path>,
 ) -> Result<Value> {
-    ensure!(
-        Path::new(&config.browser_binary)
-            .file_name()
-            .is_none_or(|name| name != "agent-browser"),
-        "upstream agent-browser is not an allowed fallback"
-    );
-    let name = session(root);
-    #[cfg(all(target_os = "linux", not(test)))]
+    crate::dependencies::require_fork(Path::new(&config.browser_binary))?;
+    let name = config
+        .helper_lease
+        .path()
+        .as_ref()
+        .map_or_else(|| session(root), |path| session(path));
+    #[cfg(target_os = "linux")]
     let profile = crate::browser_helper::copy_path(root)?
         .to_string_lossy()
         .into_owned();
-    #[cfg(any(not(target_os = "linux"), test))]
+    #[cfg(not(target_os = "linux"))]
     let profile = config.profile.clone();
     let idle = format!(
         "{}s",
@@ -104,6 +108,7 @@ async fn agent_at(
         crate::browser_linux::prepare(root, &mut command)?;
         command
     };
+    config.helper_lease.configure(&mut command)?;
     // The persisted application setting owns visibility, not a daemon's
     // inherited shell environment. Fork defaults retain fingerprint settings.
     command.env_remove("AGENT_BROWSER_HEADED");
@@ -140,8 +145,13 @@ async fn agent_at(
             // wakes the global updater, which can modify installed Chrome and
             // inherit Slingring's responsibility. Normal Chrome's updater,
             // launchd jobs, update policy and signature checks stay unchanged.
+            // Chrome 158+ on macOS gives every non-default user-data-dir its
+            // own keychain key, so the copied profile's cookies cannot be
+            // decrypted and Chrome deletes them at startup (signed out). The
+            // copy is the selected profile's own data, so it keeps using the
+            // key that profile's cookies were encrypted with.
             "--args",
-            "--disable-features=MediaRouter,MacAppCodeSignClone,--disable-default-apps,--disable-updater-scheduler",
+            "--disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection,--disable-default-apps,--disable-updater-scheduler",
             "--json",
         ])
         .args(args)
@@ -206,7 +216,7 @@ fn owned_profile_from_command(command: &str, headed: bool) -> Result<PathBuf> {
     Ok(directory)
 }
 impl Cdp {
-    async fn owned_profile(&mut self, headed: bool) -> Result<PathBuf> {
+    async fn owned_profile(&mut self, headed: bool) -> Result<(PathBuf, Value)> {
         let info = self
             .call("SystemInfo.getProcessInfo", json!({}), None)
             .await?;
@@ -223,11 +233,9 @@ impl Cdp {
             .context("browser PID missing")?;
         trace(&format!("browser_pid={pid}"));
         #[cfg(target_os = "linux")]
-        {
-            crate::browser_linux::verify_helper(pid as u32, headed, &config::root()?)
-        }
+        let profile = crate::browser_linux::verify_helper(pid as u32, headed, &config::root()?)?;
         #[cfg(not(target_os = "linux"))]
-        {
+        let profile = {
             let output = tokio::process::Command::new("/bin/ps")
                 .args(["-p", &pid.to_string(), "-o", "command="])
                 .stdin(Stdio::null())
@@ -238,8 +246,9 @@ impl Cdp {
                 "could not inspect owned browser process"
             );
             let command = String::from_utf8(output.stdout)?;
-            owned_profile_from_command(&command, headed)
-        }
+            owned_profile_from_command(&command, headed)?
+        };
+        Ok((profile, info))
     }
     async fn connect(endpoint: &str) -> Result<Self> {
         let url = url::Url::parse(endpoint)?;
@@ -543,6 +552,7 @@ pub async fn run_authorized(
             )
         }
     } else {
+        helper_exit::begin(&root, config).await?;
         if let Err(error) = agent(config, &["open", "about:blank"]).await {
             // This is strictly before extension installation and before ChatGPT is
             // opened. A stale runner/socket may be recreated once without any risk
@@ -550,11 +560,16 @@ pub async fn run_authorized(
             progress(launch_stage(&error, false));
             trace("retry_blank_browser_launch");
             progress("browser_retry_cleanup");
-            let _ = tokio::time::timeout(Duration::from_secs(20), close(config)).await;
+            tokio::time::timeout(Duration::from_secs(20), close(config))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .ok_or_else(|| failure("browser_cleanup_unverified", false, None))?;
             progress("browser_retry");
             #[cfg(target_os = "linux")]
             crate::browser_helper::ensure_copy(&root)
                 .map_err(|_| failure("linux_profile_copy_failed", false, None))?;
+            helper_exit::begin(&root, config).await?;
             if let Err(error) = agent(config, &["open", "about:blank"]).await {
                 progress(launch_stage(&error, true));
                 return Err(failure("browser_start_failed", false, None));
@@ -577,10 +592,17 @@ pub async fn run_authorized(
                 &serde_json::to_vec(&endpoint)?,
             )?;
         }
-        let browser_data = cdp
+        let (browser_data, info) = cdp
             .owned_profile(config.browser_headed)
             .await
             .map_err(|_| failure("isolated_profile_unverified", false, None))?;
+        helper_exit::observe(
+            &root,
+            config,
+            &info,
+            endpoint["cdpUrl"].as_str().context("endpoint missing")?,
+        )
+        .await?;
         (cdp, browser_data)
     };
     progress("native_registration");
@@ -854,14 +876,14 @@ pub async fn close(config: &Config) -> Result<()> {
         if !crate::browser_helper::selected(config) {
             return crate::browser_stock::close_task().await;
         }
-        // Close the named helper session first; the private copy is removed
-        // only after its browser exited, and is recreated on the next launch.
-        let closed = agent(config, &["close"]).await.map(|_| ());
-        let removed = config::root().and_then(|root| crate::browser_helper::remove_copy(&root));
-        closed.and(removed)
     }
-    #[cfg(not(target_os = "linux"))]
-    agent(config, &["close"]).await.map(|_| ())
+    let root = config::root()?;
+    if !helper_exit::close(&root, config).await? {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    crate::browser_helper::remove_copy(&root)?;
+    Ok(())
 }
 
 #[cfg(test)]

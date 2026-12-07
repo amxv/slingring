@@ -39,9 +39,10 @@ Ownership locks distinguish a live queue from a journal left behind by a crash. 
 
 On Linux, Slingring uses system Chrome Stable, a dedicated Slingring-only profile, and a private inherited DevTools pipe by default. No profile import, attach-to-normal-Chrome, or sandbox-off fallback is supported.
 
-If ChatGPT's Cloudflare check never clears for stock Chrome (tasks fail with `chat_mode_unverified`), install `agent-browser-browse` yourself and select it explicitly:
+If ChatGPT's Cloudflare check never clears for stock Chrome (tasks fail with `chat_mode_unverified`), install `agent-browser-browse` 0.45.0-1 or newer yourself and select it explicitly. Older helper builds lack the owned-launch protocol, and Slingring refuses them before launching Chrome.
 
 ```bash
+bash scripts/install-linux.sh 0.45.0-1   # from an agent-browser-browse checkout
 slingring config set browser-binary agent-browser-browse
 ```
 

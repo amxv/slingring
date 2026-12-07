@@ -218,7 +218,7 @@ for argument do
   case "$argument" in
     --pin-tab) pinned=true;;
     --no-webmcp) webmcp=true;;
-    --disable-features=MediaRouter,MacAppCodeSignClone,--disable-default-apps,--disable-updater-scheduler) features=true;;
+    --disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection,--disable-default-apps,--disable-updater-scheduler) features=true;;
     --user-agent|--executable-path) exit 9;;
   esac
 done
@@ -256,7 +256,10 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
             .to_string_lossy()
             .starts_with("slingring-browser-smoke")
     );
-    let profile = tempfile::tempdir().unwrap();
+    let profile = tempfile::Builder::new()
+        .prefix("agent-browser-profile-smoke-")
+        .tempdir()
+        .unwrap();
     // Optional, explicit metadata-only integration check. Never print updater
     // history; compare only new process events attributed to our browser PID.
     let updater_history = std::env::var_os("SLINGRING_TEST_UPDATER_HISTORY")
@@ -271,10 +274,13 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
         ..Config::default()
     };
     let result: Result<()> = async {
+        helper_exit::begin(&root, &config).await?;
         agent(&config, &["open", "about:blank"]).await?;
         let endpoint = agent(&config, &["get", "cdp-url"]).await?;
         let mut cdp =
             Cdp::connect(endpoint["cdpUrl"].as_str().context("endpoint missing")?).await?;
+        let (_, info) = cdp.owned_profile(false).await?;
+        helper_exit::observe(&root, &config, &info, endpoint["cdpUrl"].as_str().unwrap()).await?;
         // Chrome 156's updater scheduler first runs 19 seconds after startup.
         // Cover that delayed path, not just immediate app cloning. Do not
         // inspect page content or enable Runtime.
@@ -308,7 +314,7 @@ async fn real_browser_disables_app_cloning_and_updater_startup() {
             .await?;
         let command = String::from_utf8(command.stdout)?;
         ensure!(
-            command.contains("--disable-features=MediaRouter,MacAppCodeSignClone")
+            command.contains("--disable-features=MediaRouter,MacAppCodeSignClone,KeychainKeyProviderUserDataDirProtection")
                 && command
                     .split_whitespace()
                     .any(|arg| arg == "--disable-updater-scheduler")
@@ -400,4 +406,48 @@ async fn validated_success_is_immediate_even_when_native_and_cdp_cleanup_stall()
             .unwrap();
         assert_eq!(result.evidence, "thinking");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires an explicitly selected guarded helper and system Chrome on a Linux desktop"]
+async fn real_linux_helper_retires_its_observed_browser_and_copy() -> Result<()> {
+    crate::browser_linux::preflight()?;
+    let root = config::root()?.canonicalize()?;
+    ensure!(
+        root.starts_with(std::env::temp_dir().canonicalize()?)
+            && root
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("slingring-browser-smoke.")),
+        "smoke test requires a disposable state directory"
+    );
+    config::private_dir(&root.join("stock-chrome-profile"))?;
+    config::atomic(
+        &root.join("stock-chrome-configured"),
+        b"dedicated-stock-v1\n",
+    )?;
+    let copy = crate::browser_helper::ensure_copy(&root)?;
+    let config = Config {
+        browser_binary: std::env::var("SLINGRING_TEST_BROWSER")?,
+        ..Config::default()
+    };
+    helper_exit::begin(&root, &config).await?;
+    let result = async {
+        agent(&config, &["open", "about:blank"]).await?;
+        let endpoint = agent(&config, &["get", "cdp-url"]).await?;
+        let endpoint = endpoint["cdpUrl"]
+            .as_str()
+            .context("missing browser endpoint")?;
+        let mut cdp = Cdp::connect(endpoint).await?;
+        let (observed, info) = cdp.owned_profile(false).await?;
+        ensure!(observed == copy, "unexpected helper profile");
+        helper_exit::observe(&root, &config, &info, endpoint).await
+    }
+    .await;
+    let closed = close(&config).await;
+    result?;
+    closed?;
+    ensure!(!copy.try_exists()?, "helper profile survived close");
+    Ok(())
 }

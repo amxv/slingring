@@ -35,6 +35,7 @@ esac''')
 while [ "$#" -gt 0 ]; do
  case "$1" in -o|--output) output=$2; shift 2;; https://*) url=$1; shift;; *) shift;; esac
 done
+echo "$url" >> "$FIXTURES/urls"
 [ -n "$output" ] && cp "$FIXTURES/${url##*/}" "$output"''')
     def tearDown(self): self.temp.cleanup()
     def stub(self, name, body):
@@ -44,10 +45,14 @@ done
             for name,body,mode in entries:
                 value=body.encode();info=tarfile.TarInfo(name);info.size=len(value);info.mode=mode
                 tar.addfile(info,io.BytesIO(value))
-    def browser_fixture(self, bad_hash=False, malicious=False):
+    def browser_fixture(self, bad_hash=False, malicious=False, guarded=True):
         path=self.fixtures/ASSET
-        entries=[('./agent-browser-browse-native','#!/bin/sh\necho "agent-browser 0.41.1"\n',0o755),
-                 ('./UPSTREAM_VERSION','0.41.1\n',0o644),('./LICENSE.upstream','test fixture',0o644)]
+        binary = '#!/bin/sh\n'
+        if guarded:
+            binary += 'if [ "$1" = "--owned-launch-protocol" ]; then echo owned-launch-v1; exit 0; fi\n'
+        binary += 'echo "agent-browser 0.45.0"\n'
+        entries=[('./agent-browser-browse-native',binary,0o755),
+                 ('./UPSTREAM_VERSION','0.45.0\n',0o644),('./LICENSE.upstream','test fixture',0o644)]
         if malicious: entries.append(('../escaped','bad',0o644))
         self.archive(path,entries)
         digest='0'*64 if bad_hash else hashlib.sha256(path.read_bytes()).hexdigest()
@@ -62,15 +67,31 @@ done
         self.assertIn('AGENT_BROWSER_NAMESPACE=slingring',wrapper.read_text())
         first=wrapper.stat().st_mtime_ns
         result=self.run_browser();self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual((self.state/'browser/0.41.1/UPSTREAM_VERSION').read_text().strip(),'0.41.1')
+        self.assertEqual((self.state/'browser/0.45.0-1/UPSTREAM_VERSION').read_text().strip(),'0.45.0')
+        self.assertIn('/0.45.0-1/agent-browser-browse-native',wrapper.read_text())
+        for url in (self.fixtures/'urls').read_text().split():
+            self.assertTrue(url.startswith('https://github.com/amxv/agent-browser-browse/releases/download/v0.45.0-1/'),url)
         self.assertGreaterEqual(wrapper.stat().st_mtime_ns,first)
+    def test_helper_without_launch_protocol_preserves_original_install(self):
+        self.browser_fixture(guarded=False)
+        wrapper=self.state/'browser/agent-browser-browse'
+        previous=self.state/'browser/0.41.1/agent-browser-browse-native'
+        previous.parent.mkdir(parents=True)
+        previous.write_text('previous helper')
+        wrapper.write_text('original')
+        result=self.run_browser()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('owned-launch protocol verification failed', result.stderr)
+        self.assertEqual(wrapper.read_text(), 'original')
+        self.assertEqual(previous.read_text(), 'previous helper')
+        self.assertFalse((self.state/'browser/0.45.0-1').exists())
     def test_bad_browser_checksum_preserves_existing_wrapper(self):
         self.browser_fixture(bad_hash=True)
         wrapper=self.state/'browser/agent-browser-browse';wrapper.parent.mkdir(parents=True);wrapper.write_text('original')
         result=self.run_browser();self.assertNotEqual(result.returncode,0)
         self.assertIn('checksum mismatch',result.stderr)
         self.assertEqual(wrapper.read_text(),'original')
-        self.assertFalse((self.state/'browser/0.41.1').exists())
+        self.assertFalse((self.state/'browser/0.45.0-1').exists())
     def test_archive_traversal_is_rejected_before_extraction(self):
         self.browser_fixture(malicious=True)
         result=self.run_browser();self.assertNotEqual(result.returncode,0)

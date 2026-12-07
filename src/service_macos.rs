@@ -258,7 +258,11 @@ pub async fn start(root: &Path, ephemeral: bool) -> Result<()> {
         return Ok(());
     }
     config::private_dir(root)?;
-    let launchd = !ephemeral && manages_root(root)? && loaded() && !login_disabled()?;
+    // An enabled LaunchAgent for this state directory also runs local-only
+    // submissions. Its daemon still exits when idle, but macOS then attributes
+    // Chrome profile access to the service's program (which may hold Full
+    // Disk Access) rather than to whichever app ran the CLI.
+    let launchd = manages_root(root)? && loaded() && !login_disabled()?;
     let mut child = None;
     if launchd {
         launchctl(&["kickstart", &format!("{}/{LABEL}", domain()?)])?;

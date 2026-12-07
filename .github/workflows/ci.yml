@@ -34,6 +34,12 @@ on:
       - "extension/**"
       - "apps/menubar/**"
   workflow_dispatch:
+    inputs:
+      macos_runner:
+        description: macOS image for the desktop lifecycle test
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
 
 permissions:
   contents: read
@@ -47,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        os: ["${{ inputs.macos_runner || 'macos-15' }}", ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
@@ -88,6 +94,10 @@ jobs:
           version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
           bash apps/menubar/build.sh "$PWD/tmp/ci/Slingring.app" arm64 "$version"
           tmp/ci/Slingring.app/Contents/MacOS/slingring-menubar --check
+
+      - name: Verify normal Chrome opens after an interrupted headless launch
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
+        run: swift tests/hosted_chrome_reopen.swift "$PWD/target/debug/slingring"
 
   web-components:
     runs-on: ubuntu-latest

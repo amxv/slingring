@@ -12,6 +12,7 @@ pub mod core_cli;
 pub mod daemon;
 pub mod dependencies;
 pub mod diagnostics;
+pub mod helper_guard;
 pub mod login;
 pub mod mcp;
 pub mod mcp_sdk;
@@ -27,6 +28,9 @@ use clap::Parser;
 use cli::{Cli, Command};
 
 pub fn run() -> Result<()> {
+    if let Some(result) = helper_guard::dispatch() {
+        return result;
+    }
     #[cfg(target_os = "linux")]
     if let Some(result) = browser_stock::maybe_run_guardian() {
         return result;
