@@ -6,6 +6,12 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
+## 0.8.1 · 11 December 2026
+
+Two machines with remote access on and the same device token no longer fight over the relay. Before, the relay kept only the newest connection and each machine reconnected and knocked the other off about once a minute, so remote requests landed on whichever machine held the relay at that moment and could end with an unknown outcome. The relay now closes a replaced connection with code `4001`, and the replaced machine stops reconnecting and reports `remote_state: "replaced"` until you run `slingring remote on` or restart its service. See [Troubleshooting](/docs/troubleshooting).
+
+**Upgrade:** deploy the relay, then upgrade each machine. An older daemon still reconnects after being replaced.
+
 ## 0.8.0 · 11 December 2026
 
 Remote assistants now sign in with OAuth 2.1 through a [keymaster](https://keymaster.ashray.xyz) authorization server instead of a client token. The relay serves protected resource metadata, answers `/mcp` without a token with a 401 that starts sign-in in ChatGPT, Claude and other clients, and accepts only one-hour access tokens issued for its own URL. Secret-bearing MCP URLs (`/mcp/CLIENT_TOKEN` and `?key=`) are no longer accepted.
