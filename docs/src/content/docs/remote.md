@@ -11,15 +11,15 @@ Remote access lets an always-on assistant or other remote agent delegate a task 
 
 Open **Configure → Enable Remote Access**. The menu should say **Remote: Connected**.
 
-Then choose **Configure → Copy Remote MCP URL**. Add that URL to your assistant as a remote MCP server. For a URL containing your private access key, select **No authentication** in the assistant's connection dialog: the URL itself is the credential.
+Then choose **Configure → Copy Remote MCP URL**, or run `slingring remote url | pbcopy`. The URL looks like `https://YOUR_RELAY/mcp`.
 
-You can copy it from the terminal on macOS:
+Add it to your assistant as a remote MCP server with **OAuth** authentication, leaving any client ID and secret empty:
 
-```bash
-slingring remote url | pbcopy
-```
+- **ChatGPT:** Plugins → Add → Add custom MCP server, Authentication **OAuth**.
+- **Claude:** Customize → Connectors → Add custom connector, then **Connect**.
+- **Claude Code:** `claude mcp add --transport http slingring https://YOUR_RELAY/mcp`, then `/mcp` to sign in.
 
-Keep the entire URL private. Anyone who has it can submit prompts through your account.
+The assistant opens your keymaster sign-in page. Sign in with your passkey, check the page names the assistant and Slingring, and approve. The URL holds no secret; only approved assistants can submit prompts through your account. Revoke one any time from keymaster's connections page.
 
 ## What to ask your assistant
 

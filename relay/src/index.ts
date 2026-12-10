@@ -1,8 +1,10 @@
+import { KeymasterVerifier, keymasterFromEnv } from './keymaster-resource';
 export interface Env {
   RELAY: DurableObjectNamespace;
-  CLIENT_TOKEN: string;
   DEVICE_TOKEN: string;
-  ALLOW_QUERY_KEY?: string;
+  KEYMASTER_ISSUER?: string;
+  MCP_RESOURCE_URL?: string;
+  KEYMASTER_OWNER_SUBJECT?: string;
   ALLOWED_ORIGINS?: string;
 }
 export const MAX_BYTES = 256 * 1024;
@@ -27,27 +29,40 @@ export async function tokenEqual(candidate: string, expected: string): Promise<b
     crypto.subtle.digest('SHA-256', encoder.encode(s))));
   return crypto.subtle.timingSafeEqual(a, b);
 }
+let cachedVerifier: { key: string; verifier: KeymasterVerifier | null } | undefined;
+// MCP clients authenticate with keymaster OAuth access tokens, verified offline
+// against the issuer's published keys. A misconfigured relay fails closed.
+export function verifier(env: Env): KeymasterVerifier | null {
+  const key = [env.KEYMASTER_ISSUER, env.MCP_RESOURCE_URL, env.KEYMASTER_OWNER_SUBJECT].join('\n');
+  if (cachedVerifier?.key !== key) {
+    let built: KeymasterVerifier | null = null;
+    try { built = keymasterFromEnv({ ...env }); } catch { built = null; }
+    cachedVerifier = { key, verifier: built };
+  }
+  return cachedVerifier.verifier;
+}
 export async function authorize(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
-  if (!env.CLIENT_TOKEN || !env.DEVICE_TOKEN || await tokenEqual(env.CLIENT_TOKEN, env.DEVICE_TOKEN)) {
-    return reply(503, { error: 'Relay authentication unavailable' });
-  }
   const origin = request.headers.get('Origin');
-  if (url.pathname === '/device' && origin !== null) return reply(403, { error: 'Browser device connections are not allowed' });
+  if (url.pathname === '/device') {
+    if (!env.DEVICE_TOKEN) return reply(503, { error: 'Relay authentication unavailable' });
+    if (origin !== null) return reply(403, { error: 'Browser device connections are not allowed' });
+    const bearer = request.headers.get('Authorization');
+    const candidate = bearer?.startsWith('Bearer ') ? bearer.slice(7) : null;
+    if (candidate === null || candidate.length > 4096 || !await tokenEqual(candidate, env.DEVICE_TOKEN)) {
+      return reply(401, { error: 'Unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
+    }
+    return null;
+  }
   const allowed = env.ALLOWED_ORIGINS === undefined
     ? ['https://chatgpt.com', url.origin]
     : env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean);
   if (origin !== null && !allowed.includes(origin)) return reply(403, { error: 'Origin denied' });
-  const bearer = request.headers.get('Authorization');
-  const pathKey = url.pathname.match(/^\/mcp\/([a-zA-Z0-9_-]{32,128})$/)?.[1];
-  const candidate = bearer?.startsWith('Bearer ') ? bearer.slice(7)
-    : !bearer && pathKey ? pathKey
-    : url.pathname === '/mcp' && env.ALLOW_QUERY_KEY === 'true' && !bearer ? url.searchParams.get('key') : null;
-  const expected = url.pathname === '/device' ? env.DEVICE_TOKEN : env.CLIENT_TOKEN;
-  if (candidate === null || candidate.length > 4096 || !await tokenEqual(candidate, expected)) {
-    return reply(401, { error: 'Unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
-  }
-  return null;
+  const oauth = verifier(env);
+  if (!oauth) return reply(503, { error: 'Relay authentication unavailable' });
+  // Metadata paths never reach authorize; everything else needs a valid token.
+  const result = await oauth.authenticate(request);
+  return result.ok ? null : oauth.unauthorized(result.status, result.error || undefined);
 }
 export function acceptsJson(header: string | null): boolean {
   return !!header && header.split(',').some(part => {
@@ -77,20 +92,21 @@ async function readJson(request: Request): Promise<unknown> {
 }
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const publicPath = new URL(request.url).pathname;
-    if (publicPath === '/health' && request.method === 'GET') return reply(200, { service: 'slingring-relay', ok: true });
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path === '/health' && request.method === 'GET') return reply(200, { service: 'slingring-relay', ok: true });
+    if (path !== '/mcp' && path !== '/device') {
+      // RFC 9728 protected resource metadata tells MCP clients where to sign in.
+      const oauth = verifier(env);
+      if (oauth?.isMetadataPath(path)) return await oauth.gate(request) as Response;
+      return reply(404, { error: 'Not found' });
+    }
     const denied = await authorize(request, env);
     if (denied) return denied;
-    const path = new URL(request.url).pathname;
-    if (!['/mcp', '/device'].includes(path) && !/^\/mcp\/[a-zA-Z0-9_-]{32,128}$/.test(path)) return reply(404, { error: 'Not found' });
-    // Authentication is repeated inside the DO; never forward a query token.
-    const headers = new Headers(request.headers);
-    headers.set('Authorization', `Bearer ${path === '/device' ? env.DEVICE_TOKEN : env.CLIENT_TOKEN}`);
-    const url = new URL(request.url);
+    // The DO authenticates the same credential again; the query string is never forwarded.
     url.search = '';
-    url.pathname = path === '/device' ? '/device' : '/mcp';
     return env.RELAY.get(env.RELAY.idFromName('mac')).fetch(new Request(url, {
-      method: request.method, headers, body: request.body, redirect: 'manual',
+      method: request.method, headers: request.headers, body: request.body, redirect: 'manual',
     }));
   },
 };

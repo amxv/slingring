@@ -42,7 +42,6 @@ pub struct Config {
     pub start_timeout_secs: u64,
     pub relay_url: Option<String>,
     pub device_token: Option<String>,
-    pub mcp_url: Option<String>,
     pub remote_enabled: bool,
     pub heartbeat_secs: u64,
     /// Per-job browser lease, not a user setting. Queue waiting may shorten the
@@ -70,7 +69,6 @@ impl Default for Config {
             start_timeout_secs: 180,
             relay_url: None,
             device_token: None,
-            mcp_url: None,
             remote_enabled: false,
             heartbeat_secs: 60,
             browser_idle_secs: None,
@@ -164,6 +162,9 @@ impl Config {
                 object
                     .entry("default_effort")
                     .or_insert(serde_json::json!("Extra High"));
+                // Releases before OAuth saved a secret-bearing MCP URL. The relay
+                // no longer accepts it; the next save drops it from the file.
+                object.remove("mcp_url");
             }
             serde_json::from_value(value)?
         } else {
@@ -228,9 +229,6 @@ impl Config {
         if let Some(url) = &self.relay_url {
             secure_url(url, true)?;
         }
-        if let Some(url) = &self.mcp_url {
-            secure_url(url, false)?;
-        }
         if let Some(token) = &self.device_token {
             ensure!(
                 (32..=4096).contains(&token.len()) && token.bytes().all(|c| c.is_ascii_graphic()),
@@ -251,6 +249,14 @@ impl Config {
         serde_json::json!({"browser_binary": self.browser_binary, "browser_headed": self.browser_headed, "profile": self.profile,
             "default_effort": self.default_effort, "subscription": self.subscription, "start_timeout_secs": self.start_timeout_secs,
             "remote_enabled": self.remote_enabled, "remote_configured": self.relay_url.is_some() && self.device_token.is_some(),
-            "mcp_url_configured": self.mcp_url.is_some(), "heartbeat_secs": self.heartbeat_secs})
+            "heartbeat_secs": self.heartbeat_secs})
+    }
+    /// The relay's OAuth-protected MCP endpoint, on the same host as /device.
+    pub fn mcp_url(&self) -> Option<String> {
+        let mut url = url::Url::parse(self.relay_url.as_deref()?).ok()?;
+        url.set_scheme("https").ok()?;
+        url.set_path("/mcp");
+        url.set_query(None);
+        Some(url.into())
     }
 }

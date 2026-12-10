@@ -18,9 +18,6 @@
       ]
     }
   ],
-  "vars": {
-    "ALLOW_QUERY_KEY": "false"
-  },
   "observability": {
     "enabled": false
   }

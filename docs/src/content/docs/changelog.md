@@ -6,6 +6,12 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
+## Unreleased
+
+Remote assistants now sign in with OAuth 2.1 through a [keymaster](https://keymaster.ashray.xyz) authorization server instead of a client token. The relay serves protected resource metadata, answers `/mcp` without a token with a 401 that starts sign-in in ChatGPT, Claude and other clients, and accepts only one-hour access tokens issued for its own URL. Secret-bearing MCP URLs (`/mcp/CLIENT_TOKEN` and `?key=`) are no longer accepted.
+
+**Upgrade:** set `KEYMASTER_ISSUER`, `MCP_RESOURCE_URL` and `KEYMASTER_OWNER_SUBJECT` on the relay (`deploy:configured` sets them; the GitHub Action reads the first and last from Actions variables), add the relay's `/mcp` URL to keymaster's resources, then reconnect each assistant with OAuth. Delete the unused `CLIENT_TOKEN` secret and `ALLOW_QUERY_KEY` variable. `slingring remote url` now prints `https://YOUR_RELAY/mcp` derived from the relay URL; `remote configure` no longer takes `--mcp-url`, and the saved secret URL is dropped from `config.json`. See [Relay setup](/docs/reference/relay).
+
 ## 0.7.5 · 8 December 2026
 
 On macOS and with the optional Linux browser helper, Slingring now gives Chrome a guardian before launch. If the service exits before Chrome reports ready, the guardian shuts down the owned browser and reaps it. Cleanup errors are recorded separately from confirmed submissions. The Linux helper retains its temporary profile copy when exit is uncertain.

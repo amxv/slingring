@@ -265,12 +265,9 @@ pub enum RemoteAction {
         /// HTTPS/WSS relay origin; Slingring uses its /device WebSocket endpoint.
         #[arg(long)]
         url: String,
-        /// Read a raw device token or JSON {device_token,mcp_url} from stdin; never place tokens in arguments.
+        /// Read a raw device token or JSON {device_token} from stdin; never place tokens in arguments.
         #[arg(long, alias = "device-token-stdin", required = true)]
         token_stdin: bool,
-        /// Secret-bearing MCP connection URL, used with raw-token stdin; JSON credentials carry their own mcp_url.
-        #[arg(long)]
-        mcp_url: Option<String>,
     },
     /// Enable outbound remote MCP and start the local service.
     On,
@@ -279,6 +276,6 @@ pub enum RemoteAction {
     Off,
     /// Print remote/process status as JSON without launching a browser.
     Status,
-    /// Print the secret-bearing MCP connection URL. Do not share publicly.
+    /// Print the relay's MCP URL. Assistants sign in to it with OAuth.
     Url,
 }

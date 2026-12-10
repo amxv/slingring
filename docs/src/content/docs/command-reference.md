@@ -245,11 +245,10 @@ Local-only use does not need an always-running daemon. The owned browser closes 
 Remote MCP requires a relay in your own Cloudflare account. After following the [relay setup guide](/docs/reference/relay), the configuration and lifecycle commands are:
 
 ```bash
-# DEVICE_TOKEN and PRIVATE_MCP_URL come from your private relay setup.
+# DEVICE_TOKEN comes from your private relay setup.
 printf '%s' "$DEVICE_TOKEN" | slingring remote configure \
   --url wss://relay.example.com/device \
-  --token-stdin \
-  --mcp-url "$PRIVATE_MCP_URL"
+  --token-stdin
 
 slingring remote on
 slingring remote status
@@ -257,7 +256,7 @@ slingring remote url | pbcopy
 slingring remote off
 ```
 
-`remote configure` reads the token from stdin (or accepts a JSON credential object there). `remote url` prints a **secret-bearing** MCP URL; do not publish it or include it in logs. Your Mac must be awake, online, and logged into the selected ChatGPT profile for remote requests to work. See [Connect a remote assistant](/docs/remote) for client setup.
+`remote configure` reads the device token from stdin, raw or as `{"device_token": "..."}`. `remote url` prints the relay's MCP URL, `https://relay.example.com/mcp`. It holds no secret: assistants sign in with OAuth when they connect. Your Mac must be awake, online, and logged into the selected ChatGPT profile for remote requests to work. See [Connect a remote assistant](/docs/remote) for client setup.
 
 ```bash
 slingring upgrade --check
@@ -272,7 +271,7 @@ slingring auto-update off
 
 ## MCP tools
 
-Start the local **stdio** MCP server with `slingring mcp`, or connect a remote MCP client to the private URL from `slingring remote url`. The local server uses the official Rust MCP SDK and requires a standard initialization handshake. Both surfaces expose the same four text-only tools.
+Start the local **stdio** MCP server with `slingring mcp`, or connect a remote MCP client with OAuth to the URL from `slingring remote url`. The local server uses the official Rust MCP SDK and requires a standard initialization handshake. Both surfaces expose the same four text-only tools.
 
 | Tool | Required arguments | Optional arguments | Effect |
 | --- | --- | --- | --- |

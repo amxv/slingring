@@ -113,6 +113,27 @@ fn service_start_stop_restart_do_not_kickstart_other_state_directories() {
     );
 }
 #[test]
+fn remote_url_comes_from_the_relay_and_legacy_secret_urls_are_dropped() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{"relay_url":"wss://relay.example.com/device","device_token":"dddddddddddddddddddddddddddddddd","mcp_url":"https://relay.example.com/mcp/secret"}"#,
+    )
+    .unwrap();
+    cli(home.path())
+        .args(["remote", "url"])
+        .assert()
+        .success()
+        .stdout("https://relay.example.com/mcp\n");
+    cli(home.path())
+        .args(["config", "set", "default-effort", "high"])
+        .assert()
+        .success();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(!saved.contains("mcp_url") && !saved.contains("secret"));
+}
+#[test]
 fn config_round_trip_and_remote_errors_do_not_launch_a_browser() {
     let home = tempfile::tempdir().unwrap();
     cli(home.path())

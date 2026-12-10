@@ -468,24 +468,21 @@ pub async fn run(command: Command) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct Credentials {
     device_token: String,
-    mcp_url: Option<String>,
 }
 async fn remote(root: &Path, action: RemoteAction) -> Result<()> {
     let mut config = Config::load(root)?;
     match action {
-        RemoteAction::Configure { url, mcp_url, .. } => {
+        RemoteAction::Configure { url, .. } => {
             let input = bounded_read(std::io::stdin(), 16384)?;
             let credentials: Credentials = if input.trim_start().starts_with('{') {
                 serde_json::from_str(&input).context("invalid credentials JSON")?
             } else {
                 Credentials {
                     device_token: input.trim().into(),
-                    mcp_url,
                 }
             };
             config.relay_url = Some(config::secure_url(&url, true)?);
             config.device_token = Some(credentials.device_token);
-            config.mcp_url = credentials.mcp_url;
             config.save(root)?;
             reload(root).await?;
             output(json!({"configured":true,"enabled":config.remote_enabled}))
@@ -508,8 +505,8 @@ async fn remote(root: &Path, action: RemoteAction) -> Result<()> {
             println!(
                 "{}",
                 config
-                    .mcp_url
-                    .context("remote MCP URL has not been configured")?
+                    .mcp_url()
+                    .context("remote relay has not been configured")?
             );
             Ok(())
         }

@@ -53,7 +53,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELAY_ZONE_ID: ${{ secrets.RELAY_ZONE_ID }}
           RELAY_HOSTNAME: ${{ secrets.RELAY_HOSTNAME }}
+          KEYMASTER_ISSUER: ${{ vars.KEYMASTER_ISSUER }}
+          KEYMASTER_OWNER_SUBJECT: ${{ vars.KEYMASTER_OWNER_SUBJECT }}
           WRANGLER_SEND_METRICS: "false"
-        # The three existing production identifiers are stored as Actions
-        # secrets. Missing values fail before Wrangler runs.
+        # The three production identifiers are stored as Actions secrets; the
+        # public keymaster issuer and owner are Actions variables. Missing
+        # values fail before Wrangler runs.
         run: bun run deploy:configured
