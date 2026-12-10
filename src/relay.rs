@@ -13,12 +13,24 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
+/// Relay close code for a socket replaced by a newer device connection.
+const REPLACED_CLOSE_CODE: u16 = 4001;
+
+/// How a relay session ended.
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    /// The socket closed or failed; reconnect with backoff.
+    Disconnected,
+    /// Another device connected with the same token and took the relay.
+    Replaced,
+}
+
 async fn connection(
     root: PathBuf,
     config: Config,
     queue: Queue,
     status: watch::Sender<String>,
-) -> Result<()> {
+) -> Result<Ended> {
     let mut request = config
         .relay_url
         .as_deref()
@@ -51,7 +63,7 @@ async fn serve_socket<S>(
     config: Config,
     queue: Queue,
     socket: WebSocketStream<S>,
-) -> Result<()>
+) -> Result<Ended>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
@@ -109,9 +121,14 @@ where
                     Some(Message::Pong(_)) => {},
                     Some(Message::Close(frame)) => {
                         if let Some(frame) = frame {
+                            let code = u16::from(frame.code);
+                            if code == REPLACED_CLOSE_CODE {
+                                eprintln!("relay closed (code {code}); another device took over, not reconnecting");
+                                return Ok(Ended::Replaced);
+                            }
                             // Record only the numeric code, never URLs, credentials,
                             // prompts, or a server-supplied close reason.
-                            eprintln!("relay closed (code {}); reconnecting",u16::from(frame.code));
+                            eprintln!("relay closed (code {code}); reconnecting");
                         }
                         break;
                     }
@@ -121,7 +138,7 @@ where
             }
         }
     }
-    Ok(())
+    Ok(Ended::Disconnected)
 }
 
 pub async fn run(
@@ -143,10 +160,17 @@ pub async fn run(
         }
         status.send_replace("connecting".into());
         let started = Instant::now();
-        tokio::select! {
+        let ended = tokio::select! {
             _ = stop.changed() => break,
             _ = configs.changed() => { backoff = 1; continue; },
-            _ = connection(root.clone(),config,queue.clone(),status.clone()) => {},
+            ended = connection(root.clone(),config,queue.clone(),status.clone()) => ended,
+        };
+        if matches!(ended, Ok(Ended::Replaced)) {
+            // Another device shares this token. Reconnecting would take the relay
+            // back and start a takeover loop, so wait for a configuration change
+            // (remote on or configure) or a service restart.
+            status.send_replace("replaced".into());
+            tokio::select! { _ = stop.changed() => break, _ = configs.changed() => { backoff = 1; continue; } }
         }
         status.send_replace("disconnected".into());
         if started.elapsed() > Duration::from_secs(60) {
@@ -171,7 +195,7 @@ mod tests {
     };
     use anyhow::Context;
     use std::sync::Arc;
-    use tokio_tungstenite::tungstenite::protocol::Role;
+    use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 
     struct Blocked;
     impl Backend for Blocked {
@@ -329,6 +353,38 @@ mod tests {
         let _ = runner.await;
         stop.send(true)?;
         worker.await??;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replaced_close_stops_reconnecting_but_other_closes_do_not() -> Result<()> {
+        for (code, expected) in [
+            (REPLACED_CLOSE_CODE, Ended::Replaced),
+            (1000, Ended::Disconnected),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let (stop, receiver) = watch::channel(false);
+            let (queue, worker) = Queue::open(dir.path().into(), Arc::new(Blocked), receiver)?;
+            let (device, relay) = tokio::io::duplex(64 * 1024);
+            let device = WebSocketStream::from_raw_socket(device, Role::Client, None).await;
+            let mut relay = WebSocketStream::from_raw_socket(relay, Role::Server, None).await;
+            let runner = tokio::spawn(serve_socket(
+                dir.path().into(),
+                Config::default(),
+                queue,
+                device,
+            ));
+            relay
+                .close(Some(CloseFrame {
+                    code: code.into(),
+                    reason: "".into(),
+                }))
+                .await?;
+            let ended = tokio::time::timeout(Duration::from_secs(2), runner).await???;
+            assert_eq!(ended, expected);
+            stop.send(true)?;
+            worker.await??;
+        }
         Ok(())
     }
 }

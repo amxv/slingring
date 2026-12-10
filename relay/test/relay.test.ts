@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import worker, { Relay, authorize, acceptsJson, MAX_BYTES, MAX_CONTROL_PENDING, STATUS_WAIT_MS, WAIT_MS } from '../src/index';
+import worker, { Relay, authorize, acceptsJson, MAX_BYTES, MAX_CONTROL_PENDING, REPLACED_CLOSE_CODE, STATUS_WAIT_MS, WAIT_MS } from '../src/index';
 // Node lacks the Workers timing-safe digest primitive.
 import { timingSafeEqual } from 'node:crypto';
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
@@ -20,7 +20,8 @@ class Socket {
     if(this.frames.length>=count) return Promise.resolve();
     return new Promise(resolve=>this.waiters.push({count,resolve}));
   }
-  close() { this.closed = true; }
+  closeCode?: number;
+  close(code?: number) { this.closed = true; this.closeCode = code; }
 }
 let socket: Socket;
 let relay: Relay;
@@ -168,6 +169,13 @@ describe('HTTP framing', () => {
     expect((await relay.fetch(req({}, { Authorization: 'Bearer device' }, '/device', 'GET'))).status).toBe(426);
     expect((await relay.fetch(req({}, { Authorization: 'Bearer device', Upgrade: 'websocket', Origin: 'https://chatgpt.com' }, '/device', 'GET'))).status).toBe(403);
     expect(socket.closed).toBe(false);
+  });
+  it('tells a replaced device socket to stop reconnecting', async () => {
+    vi.stubGlobal('WebSocketPair', class { 0 = new Socket(); 1 = new Socket(); });
+    // Node's Response refuses status 101; the old socket is replaced before it is built.
+    await relay.fetch(req({}, { Authorization: 'Bearer device', Upgrade: 'websocket' }, '/device', 'GET')).catch(() => undefined);
+    expect(socket.closed).toBe(true);
+    expect(socket.closeCode).toBe(REPLACED_CLOSE_CODE);
   });
   it('serves protected resource metadata and no secret-path MCP URLs', async () => {
     for (const path of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {

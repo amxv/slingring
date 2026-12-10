@@ -8,6 +8,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
 }
 export const MAX_BYTES = 256 * 1024;
+// Sent to a device socket replaced by a newer authenticated connection.
+export const REPLACED_CLOSE_CODE = 4001;
 export const MAX_PENDING = 32;
 export const MAX_CONTROL_PENDING = 8;
 export const WAIT_MS = 240_000;
@@ -144,7 +146,9 @@ export class Relay {
       const previous = this.socket();
       if (previous) {
         this.lost(previous);
-        previous.close(1000, 'Replaced by an authenticated device connection');
+        // A distinct code tells the replaced device to stop reconnecting, so two
+        // machines sharing one device token cannot take the relay from each other.
+        previous.close(REPLACED_CLOSE_CODE, 'Replaced by another device connection');
       }
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1], ['device']);
