@@ -6,7 +6,7 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
-## Unreleased
+## 0.8.0 · 11 December 2026
 
 Remote assistants now sign in with OAuth 2.1 through a [keymaster](https://keymaster.ashray.xyz) authorization server instead of a client token. The relay serves protected resource metadata, answers `/mcp` without a token with a 401 that starts sign-in in ChatGPT, Claude and other clients, and accepts only one-hour access tokens issued for its own URL. Secret-bearing MCP URLs (`/mcp/CLIENT_TOKEN` and `?key=`) are no longer accepted.
 
