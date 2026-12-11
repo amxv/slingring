@@ -125,12 +125,25 @@ function statusProbe(body: JsonObject): boolean {
   return body.jsonrpc === '2.0' && Object.hasOwn(body, 'id') && body.method === 'tools/call' &&
     object(body.params) && body.params.name === 'get_job_status';
 }
+// After hibernation the runtime can still list a replaced or closing socket
+// beside the live one. Pick the newest open connection, never list order.
+export function currentDevice(sockets: WebSocket[]): WebSocket | undefined {
+  let best: WebSocket | undefined;
+  let bestAt = -1;
+  for (const socket of sockets) {
+    if (socket.readyState !== 1) continue;
+    let at = 0;
+    try { at = Number((socket.deserializeAttachment() as { connectedAt?: number } | null)?.connectedAt ?? 0); } catch { at = 0; }
+    if (at > bestAt) { best = socket; bestAt = at; }
+  }
+  return best;
+}
 export class Relay {
   private pending = new Map<string, Pending>();
   private responseVersion = 0;
   private activeSocket: WebSocket | undefined;
   constructor(private ctx: DurableObjectState, private env: Env) {
-    this.activeSocket = ctx.getWebSockets('device')[0];
+    this.activeSocket = currentDevice(ctx.getWebSockets('device'));
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
   private socket(): WebSocket | undefined { return this.activeSocket; }
@@ -150,7 +163,13 @@ export class Relay {
         // machines sharing one device token cannot take the relay from each other.
         previous.close(REPLACED_CLOSE_CODE, 'Replaced by another device connection');
       }
+      // Close every older device socket, not only the one in memory: after
+      // hibernation the runtime may still hold sockets this instance never saw.
+      for (const stale of this.ctx.getWebSockets('device')) {
+        if (stale !== previous) { try { stale.close(REPLACED_CLOSE_CODE, 'Replaced by another device connection'); } catch { /* already closed */ } }
+      }
       const pair = new WebSocketPair();
+      pair[1].serializeAttachment({ connectedAt: Date.now() });
       this.ctx.acceptWebSocket(pair[1], ['device']);
       this.activeSocket = pair[1];
       return new Response(null, { status: 101, webSocket: pair[0], headers: { 'Cache-Control': 'no-store' } });

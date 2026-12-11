@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import worker, { Relay, authorize, acceptsJson, MAX_BYTES, MAX_CONTROL_PENDING, REPLACED_CLOSE_CODE, STATUS_WAIT_MS, WAIT_MS } from '../src/index';
+import worker, { Relay, authorize, acceptsJson, currentDevice, MAX_BYTES, MAX_CONTROL_PENDING, REPLACED_CLOSE_CODE, STATUS_WAIT_MS, WAIT_MS } from '../src/index';
 // Node lacks the Workers timing-safe digest primitive.
 import { timingSafeEqual } from 'node:crypto';
 Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
@@ -21,6 +21,10 @@ class Socket {
     return new Promise(resolve=>this.waiters.push({count,resolve}));
   }
   closeCode?: number;
+  attachment: unknown = null;
+  get readyState() { return this.closed ? 3 : 1; }
+  serializeAttachment(value: unknown) { this.attachment = value; }
+  deserializeAttachment() { return this.attachment; }
   close(code?: number) { this.closed = true; this.closeCode = code; }
 }
 let socket: Socket;
@@ -169,6 +173,21 @@ describe('HTTP framing', () => {
     expect((await relay.fetch(req({}, { Authorization: 'Bearer device' }, '/device', 'GET'))).status).toBe(426);
     expect((await relay.fetch(req({}, { Authorization: 'Bearer device', Upgrade: 'websocket', Origin: 'https://chatgpt.com' }, '/device', 'GET'))).status).toBe(403);
     expect(socket.closed).toBe(false);
+  });
+  it('wakes on the newest open device socket, never a stale one listed first', async () => {
+    const stale = new Socket(); stale.serializeAttachment({ connectedAt: 1 });
+    const closed = new Socket(); closed.serializeAttachment({ connectedAt: 3 }); closed.close();
+    const live = new Socket(); live.serializeAttachment({ connectedAt: 2 });
+    expect(currentDevice([stale, closed, live] as any)).toBe(live);
+    expect(currentDevice([closed] as any)).toBeUndefined();
+    // A request after waking reaches the live socket, not the stale one.
+    socket = live;
+    relay = new Relay({ ...context, getWebSockets: () => [stale, live] }, env);
+    const pending = relay.fetch(req());
+    await sent();
+    expect(stale.frames).toHaveLength(0);
+    result({ jsonrpc: '2.0', id: 1, result: {} });
+    expect((await pending).status).toBe(200);
   });
   it('tells a replaced device socket to stop reconnecting', async () => {
     vi.stubGlobal('WebSocketPair', class { 0 = new Socket(); 1 = new Socket(); });
