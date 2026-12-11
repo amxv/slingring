@@ -48,7 +48,7 @@ Remote MCP clients sign in with OAuth 2.1 through a [keymaster](https://keymaste
 - accepts only ES256 `at+jwt` access tokens from `KEYMASTER_ISSUER` whose audience is exactly `MCP_RESOURCE_URL`, whose subject is `KEYMASTER_OWNER_SUBJECT`, which carry the `mcp` scope and live at most one hour. Tokens are verified offline against `KEYMASTER_ISSUER/oauth/jwks.json`, cached for an hour and refetched at most once a minute for an unknown key;
 - never accepts a credential in the URL, and re-verifies the same token inside the Durable Object.
 
-Register `MCP_RESOURCE_URL` as a resource in keymaster before connecting a client. Revoking access in keymaster stops refreshes at once; an access token already issued keeps working until it expires, at most an hour.
+Nothing is registered in keymaster: the first time an assistant connects, keymaster marks the relay **New server** and approving adds it. Revoking access in keymaster stops refreshes at once; an access token already issued keeps working until it expires, at most an hour.
 
 Nonsecret Wrangler variables:
 

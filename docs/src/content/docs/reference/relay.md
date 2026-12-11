@@ -49,7 +49,7 @@ Remote assistants sign in with OAuth 2.1 through a [keymaster](https://keymaster
 - `MCP_RESOURCE_URL`: the relay's MCP URL, `https://YOUR_RELAY/mcp`. `deploy:configured` sets it from `RELAY_HOSTNAME`.
 - `KEYMASTER_OWNER_SUBJECT`: your keymaster owner subject, usually `owner`.
 
-For the default `wrangler deploy`, pass them with `--var NAME:value`. Add `https://YOUR_RELAY/mcp` to keymaster's resources before connecting an assistant.
+For the default `wrangler deploy`, pass them with `--var NAME:value`. Nothing is registered in keymaster: the first assistant you connect to `https://YOUR_RELAY/mcp` asks you to approve it as a new server.
 
 Requests to `/mcp` without a valid token get a 401 that points the assistant at `/.well-known/oauth-protected-resource/mcp`, which names your keymaster. Tokens are accepted only in the `Authorization` header, only for this exact URL and your owner subject, and for at most an hour. A relay missing the device token or a keymaster variable refuses requests with 503.
 

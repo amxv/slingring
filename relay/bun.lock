@@ -4,6 +4,9 @@
   "workspaces": {
     "": {
       "name": "slingring-relay",
+      "dependencies": {
+        "@amxv/keymaster": "0.1.0",
+      },
       "devDependencies": {
         "@cloudflare/workers-types": "^5.20261102.1",
         "happy-dom": "^21.0.4",
@@ -14,6 +17,8 @@
     },
   },
   "packages": {
+    "@amxv/keymaster": ["@amxv/keymaster@0.1.0", "", {}, "sha512-ShPPrvcDiVgPSpi6csAX+U9ntCmU+JNpjP2Jx0ZHUhnO6gFML81+HJllpK5P/tiRugwNOKI5pRJHmXaBrg9Zhw=="],
+
     "@cloudflare/kv-asset-handler": ["@cloudflare/kv-asset-handler@0.5.0", "", {}, "sha512-jxQYkj8dSIzc0cD6cMMNdOc1UVjqSqu8BZdor5s8cGjW2I8BjODt/kWPVdY+u9zj3ms75Q5qaZgnxUad83+eAg=="],
 
     "@cloudflare/unenv-preset": ["@cloudflare/unenv-preset@2.16.2", "", { "peerDependencies": { "unenv": "2.0.0-rc.24", "workerd": ">1.20260305.0 <2.0.0-0" }, "optionalPeers": ["workerd"] }, "sha512-JBP1+Z7ZSNG/d4mRP+y8VC5dka3tZVMLEZRvS+rzQ4DGV1EoxRFQckcJTTkXbHSQiTj0DtNI01Zwb/V2fX0mvQ=="],

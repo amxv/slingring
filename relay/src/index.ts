@@ -1,4 +1,4 @@
-import { KeymasterVerifier, keymasterFromEnv } from './keymaster-resource';
+import { KeymasterVerifier, keymasterFromEnv } from '@amxv/keymaster';
 export interface Env {
   RELAY: DurableObjectNamespace;
   DEVICE_TOKEN: string;
