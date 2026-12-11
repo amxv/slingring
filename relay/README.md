@@ -26,14 +26,13 @@ For an **existing custom-domain deployment**, use `bun run deploy:configured` wi
 export CLOUDFLARE_ACCOUNT_ID=YOUR_32_CHARACTER_ACCOUNT_ID
 export RELAY_ZONE_ID=YOUR_32_CHARACTER_ZONE_ID
 export RELAY_HOSTNAME=mcp.example.com
-export KEYMASTER_ISSUER=https://api.keymaster.example.com
-export KEYMASTER_OWNER_SUBJECT=owner
+export KEYMASTER_URL=https://api.keymaster.example.com
 bun run deploy:configured --dry-run
 # Only when ready to deploy to your existing Worker:
 bun run deploy:configured
 ```
 
-For this repository's optional production deploy Action (`DEPLOY_RELAY=true`), store the **existing** production identifiers in GitHub Actions **secrets** named `CLOUDFLARE_ACCOUNT_ID`, `RELAY_ZONE_ID`, and `RELAY_HOSTNAME` before merging changes to `relay/`. The existing `CLOUDFLARE_DEPLOY_TOKEN` remains a GitHub **secret**, unchanged. `DEPLOY_RELAY`, `KEYMASTER_ISSUER` and `KEYMASTER_OWNER_SUBJECT` are Actions **variables**. The workflow fails before deploying if any identifier secret is missing or invalid; do not replace them with examples. No automatic deployment happens on pull requests. If your Worker has a different name, preserve it in your own `wrangler.jsonc` before deploying.
+For this repository's optional production deploy Action (`DEPLOY_RELAY=true`), store the **existing** production identifiers in GitHub Actions **secrets** named `CLOUDFLARE_ACCOUNT_ID`, `RELAY_ZONE_ID`, and `RELAY_HOSTNAME` before merging changes to `relay/`. The existing `CLOUDFLARE_DEPLOY_TOKEN` remains a GitHub **secret**, unchanged. `DEPLOY_RELAY` and `KEYMASTER_URL` are Actions **variables**. The workflow fails before deploying if any identifier secret is missing or invalid; do not replace them with examples. No automatic deployment happens on pull requests. If your Worker has a different name, preserve it in your own `wrangler.jsonc` before deploying.
 
 Required secret:
 
@@ -45,16 +44,15 @@ Remote MCP clients sign in with OAuth 2.1 through a [keymaster](https://keymaste
 
 - serves RFC 9728 protected resource metadata at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp`, naming the issuer;
 - answers `/mcp` without a valid token with 401 and `WWW-Authenticate: Bearer resource_metadata="https://HOST/.well-known/oauth-protected-resource/mcp", scope="mcp"`, which starts sign-in in ChatGPT, Claude and other OAuth clients;
-- accepts only ES256 `at+jwt` access tokens from `KEYMASTER_ISSUER` whose audience is exactly `MCP_RESOURCE_URL`, whose subject is `KEYMASTER_OWNER_SUBJECT`, which carry the `mcp` scope and live at most one hour. Tokens are verified offline against `KEYMASTER_ISSUER/oauth/jwks.json`, cached for an hour and refetched at most once a minute for an unknown key;
+- accepts only ES256 `at+jwt` access tokens from `KEYMASTER_URL` whose audience is exactly `MCP_RESOURCE_URL`, for the keymaster owner, which carry the `mcp` scope and live at most one hour. Tokens are verified offline against `KEYMASTER_URL/oauth/jwks.json`, cached for an hour and refetched at most once a minute for an unknown key;
 - never accepts a credential in the URL, and re-verifies the same token inside the Durable Object.
 
 Nothing is registered in keymaster: the first time an assistant connects, keymaster marks the relay **New server** and approving adds it. Revoking access in keymaster stops refreshes at once; an access token already issued keeps working until it expires, at most an hour.
 
 Nonsecret Wrangler variables:
 
-- `KEYMASTER_ISSUER`: the keymaster origin, for example `https://api.keymaster.example.com`.
+- `KEYMASTER_URL`: the keymaster origin, for example `https://api.keymaster.example.com`.
 - `MCP_RESOURCE_URL`: this relay's public MCP URL, `https://HOST/mcp`. `deploy:configured` derives it from `RELAY_HOSTNAME`.
-- `KEYMASTER_OWNER_SUBJECT`: the keymaster owner subject, usually `owner`.
 - `ALLOWED_ORIGINS`: optional comma-separated list of exact origins for `/mcp`. When unset, allow `https://chatgpt.com` and the incoming request's own origin. When set, it replaces the defaults. No wildcards, suffix matching or `null` origin default. Requests without Origin are allowed for server clients. Only the metadata documents advertise CORS.
 
 A relay missing the device token or any keymaster variable fails closed with 503. **GET `/health` is intentionally public**: it returns static service metadata only, never a client or device connection status, even if credentials have not been configured. The relay emits no application logs.
@@ -69,8 +67,7 @@ umask 077
 secret_dir=$(mktemp -d)
 openssl rand -hex 32 > "$secret_dir/device"
 bunx wrangler deploy \
-  --var KEYMASTER_ISSUER:https://api.keymaster.example.com \
-  --var KEYMASTER_OWNER_SUBJECT:owner \
+  --var KEYMASTER_URL:https://api.keymaster.example.com \
   --var MCP_RESOURCE_URL:https://slingring-relay.YOUR-SUBDOMAIN.workers.dev/mcp
 bunx wrangler secret put DEVICE_TOKEN < "$secret_dir/device"
 ```

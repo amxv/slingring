@@ -62,7 +62,7 @@ async function sent(count=1) { await socket.sent(count); }
 function result(response: unknown, id = JSON.parse(socket.frames.at(-1)!).id) { relay.webSocketMessage(socket as any, JSON.stringify({ type: 'rpc_result', id, response })); }
 beforeEach(() => {
   socket = new Socket();
-  env = { DEVICE_TOKEN: 'device', KEYMASTER_ISSUER: issuer, MCP_RESOURCE_URL: resource, KEYMASTER_OWNER_SUBJECT: 'owner' };
+  env = { DEVICE_TOKEN: 'device', KEYMASTER_URL: issuer, MCP_RESOURCE_URL: resource };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === issuer + '/oauth/jwks.json'
     ? Response.json(jwks) : new Response(null, { status: 404 })));
   context = { getWebSockets: () => socket.closed ? [] : [socket], setWebSocketAutoResponse: vi.fn(), acceptWebSocket: vi.fn() };
@@ -88,7 +88,7 @@ describe('authentication and origin', () => {
     const missing = await authorize(new Request('https://relay.example/mcp', { method: 'POST' }), env);
     expect(missing?.status).toBe(401);
     expect(missing?.headers.get('WWW-Authenticate')).toMatch(/^Bearer resource_metadata=/);
-    expect((await authorize(req(), { ...env, KEYMASTER_ISSUER: '' }))?.status).toBe(503);
+    expect((await authorize(req(), { ...env, KEYMASTER_URL: '' }))?.status).toBe(503);
   });
   it('never accepts credentials in the URL', async () => {
     for (const path of ['/mcp?key=device', `/mcp?access_token=${token}`]) {

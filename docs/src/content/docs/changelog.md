@@ -6,6 +6,10 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
+## Unreleased
+
+The relay reads `KEYMASTER_URL` instead of `KEYMASTER_ISSUER`, and no longer needs `KEYMASTER_OWNER_SUBJECT`: keymaster 0.2.0 fixes the owner subject. **Upgrade:** set the Actions variable `KEYMASTER_URL` to your keymaster origin before deploying the relay, then delete the `KEYMASTER_ISSUER` and `KEYMASTER_OWNER_SUBJECT` variables. See [Relay setup](/docs/reference/relay).
+
 ## 0.8.1 · 11 December 2026
 
 Two machines with remote access on and the same device token no longer fight over the relay. Before, the relay kept only the newest connection and each machine reconnected and knocked the other off about once a minute, so remote requests landed on whichever machine held the relay at that moment and could end with an unknown outcome. The relay now closes a replaced connection with code `4001`, and the replaced machine stops reconnecting and reports `remote_state: "replaced"` until you run `slingring remote on` or restart its service. See [Troubleshooting](/docs/troubleshooting).

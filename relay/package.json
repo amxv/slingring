@@ -16,6 +16,6 @@
     "wrangler": "^4.0.0"
   },
   "dependencies": {
-    "@amxv/keymaster": "0.1.0"
+    "@amxv/keymaster": "0.2.0"
   }
 }

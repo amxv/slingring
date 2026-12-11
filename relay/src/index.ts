@@ -2,9 +2,8 @@ import { KeymasterVerifier, keymasterFromEnv } from '@amxv/keymaster';
 export interface Env {
   RELAY: DurableObjectNamespace;
   DEVICE_TOKEN: string;
-  KEYMASTER_ISSUER?: string;
+  KEYMASTER_URL?: string;
   MCP_RESOURCE_URL?: string;
-  KEYMASTER_OWNER_SUBJECT?: string;
   ALLOWED_ORIGINS?: string;
 }
 export const MAX_BYTES = 256 * 1024;
@@ -35,7 +34,7 @@ let cachedVerifier: { key: string; verifier: KeymasterVerifier | null } | undefi
 // MCP clients authenticate with keymaster OAuth access tokens, verified offline
 // against the issuer's published keys. A misconfigured relay fails closed.
 export function verifier(env: Env): KeymasterVerifier | null {
-  const key = [env.KEYMASTER_ISSUER, env.MCP_RESOURCE_URL, env.KEYMASTER_OWNER_SUBJECT].join('\n');
+  const key = [env.KEYMASTER_URL, env.MCP_RESOURCE_URL].join('\n');
   if (cachedVerifier?.key !== key) {
     let built: KeymasterVerifier | null = null;
     try { built = keymasterFromEnv({ ...env }); } catch { built = null; }

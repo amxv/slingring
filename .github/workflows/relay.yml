@@ -53,8 +53,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           RELAY_ZONE_ID: ${{ secrets.RELAY_ZONE_ID }}
           RELAY_HOSTNAME: ${{ secrets.RELAY_HOSTNAME }}
-          KEYMASTER_ISSUER: ${{ vars.KEYMASTER_ISSUER }}
-          KEYMASTER_OWNER_SUBJECT: ${{ vars.KEYMASTER_OWNER_SUBJECT }}
+          KEYMASTER_URL: ${{ vars.KEYMASTER_URL }}
           WRANGLER_SEND_METRICS: "false"
         # The three production identifiers are stored as Actions secrets; the
         # public keymaster issuer and owner are Actions variables. Missing

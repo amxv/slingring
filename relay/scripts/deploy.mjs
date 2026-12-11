@@ -8,7 +8,7 @@ const relayDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Add only nonsecret deployment identifiers to the public Wrangler template. */
 export function productionConfig(base, environment) {
-  const required = ['CLOUDFLARE_ACCOUNT_ID', 'RELAY_ZONE_ID', 'RELAY_HOSTNAME', 'KEYMASTER_ISSUER', 'KEYMASTER_OWNER_SUBJECT'];
+  const required = ['CLOUDFLARE_ACCOUNT_ID', 'RELAY_ZONE_ID', 'RELAY_HOSTNAME', 'KEYMASTER_URL'];
   for (const key of required) {
     if (!environment[key]) {
       throw new Error(`Missing ${key}; configure the existing deployment identifiers before deploying`);
@@ -26,12 +26,9 @@ export function productionConfig(base, environment) {
     throw new Error('RELAY_HOSTNAME must be a DNS hostname without a scheme, path, port or wildcard');
   }
   let issuer;
-  try { issuer = new URL(environment.KEYMASTER_ISSUER); } catch { issuer = null; }
-  if (!issuer || issuer.protocol !== 'https:' || issuer.origin !== environment.KEYMASTER_ISSUER) {
-    throw new Error('KEYMASTER_ISSUER must be an HTTPS origin without a path');
-  }
-  if (!/^[!-~]{1,512}$/.test(environment.KEYMASTER_OWNER_SUBJECT)) {
-    throw new Error('KEYMASTER_OWNER_SUBJECT must be a printable subject without spaces');
+  try { issuer = new URL(environment.KEYMASTER_URL); } catch { issuer = null; }
+  if (!issuer || issuer.protocol !== 'https:' || issuer.origin !== environment.KEYMASTER_URL) {
+    throw new Error('KEYMASTER_URL must be an HTTPS origin without a path');
   }
   if (!base.name || 'account_id' in base || 'route' in base || 'routes' in base || 'vars' in base) {
     throw new Error('Public Wrangler template must define a Worker name without account, route or variable bindings');
@@ -41,8 +38,7 @@ export function productionConfig(base, environment) {
     account_id: environment.CLOUDFLARE_ACCOUNT_ID,
     routes: [{ pattern: hostname, custom_domain: true, zone_id: environment.RELAY_ZONE_ID }],
     vars: {
-      KEYMASTER_ISSUER: environment.KEYMASTER_ISSUER,
-      KEYMASTER_OWNER_SUBJECT: environment.KEYMASTER_OWNER_SUBJECT,
+      KEYMASTER_URL: environment.KEYMASTER_URL,
       MCP_RESOURCE_URL: `https://${hostname.toLowerCase()}/mcp`,
     },
   };

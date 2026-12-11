@@ -24,14 +24,13 @@ For an **existing Worker or a custom domain**, do **not** deploy with the unboun
 export CLOUDFLARE_ACCOUNT_ID=YOUR_32_CHARACTER_ACCOUNT_ID
 export RELAY_ZONE_ID=YOUR_32_CHARACTER_ZONE_ID
 export RELAY_HOSTNAME=mcp.example.com
-export KEYMASTER_ISSUER=https://api.keymaster.example.com
-export KEYMASTER_OWNER_SUBJECT=owner
+export KEYMASTER_URL=https://api.keymaster.example.com
 bun run deploy:configured --dry-run
 # After checking the intended Worker and route:
 bun run deploy:configured
 ```
 
-When using this repository's GitHub Actions automatic relay deployment (`DEPLOY_RELAY=true`), store the existing production values as GitHub Actions **secrets** `CLOUDFLARE_ACCOUNT_ID`, `RELAY_ZONE_ID` and `RELAY_HOSTNAME` **before merging a relay change**. Keep `CLOUDFLARE_DEPLOY_TOKEN` as the existing GitHub Actions secret; the `DEPLOY_RELAY` switch, `KEYMASTER_ISSUER` and `KEYMASTER_OWNER_SUBJECT` are Actions **variables**. Missing or invalid identifier secrets prevent deployment instead of silently targeting another account or removing a custom domain. No production deployment runs for pull requests. See [relay maintainer notes](https://github.com/amxv/slingring/blob/main/relay/README.md) for details.
+When using this repository's GitHub Actions automatic relay deployment (`DEPLOY_RELAY=true`), store the existing production values as GitHub Actions **secrets** `CLOUDFLARE_ACCOUNT_ID`, `RELAY_ZONE_ID` and `RELAY_HOSTNAME` **before merging a relay change**. Keep `CLOUDFLARE_DEPLOY_TOKEN` as the existing GitHub Actions secret; the `DEPLOY_RELAY` switch and `KEYMASTER_URL` are Actions **variables**. Missing or invalid identifier secrets prevent deployment instead of silently targeting another account or removing a custom domain. No production deployment runs for pull requests. See [relay maintainer notes](https://github.com/amxv/slingring/blob/main/relay/README.md) for details.
 
 Create one random device secret with at least 32 bytes of entropy and store it in your password manager. Add it to the Worker as `DEVICE_TOKEN` using Wrangler's secret prompt or stdin. Do not put secret values in command arguments or commit them.
 
@@ -45,13 +44,12 @@ The `/device` endpoint uses the device token. Browser-oriented challenges must n
 
 Remote assistants sign in with OAuth 2.1 through a [keymaster](https://keymaster.ashray.xyz) authorization server. The relay only checks the access tokens keymaster issues, so it needs three nonsecret variables:
 
-- `KEYMASTER_ISSUER`: your keymaster origin, for example `https://api.keymaster.example.com`.
+- `KEYMASTER_URL`: your keymaster origin, for example `https://api.keymaster.example.com`.
 - `MCP_RESOURCE_URL`: the relay's MCP URL, `https://YOUR_RELAY/mcp`. `deploy:configured` sets it from `RELAY_HOSTNAME`.
-- `KEYMASTER_OWNER_SUBJECT`: your keymaster owner subject, usually `owner`.
 
 For the default `wrangler deploy`, pass them with `--var NAME:value`. Nothing is registered in keymaster: the first assistant you connect to `https://YOUR_RELAY/mcp` asks you to approve it as a new server.
 
-Requests to `/mcp` without a valid token get a 401 that points the assistant at `/.well-known/oauth-protected-resource/mcp`, which names your keymaster. Tokens are accepted only in the `Authorization` header, only for this exact URL and your owner subject, and for at most an hour. A relay missing the device token or a keymaster variable refuses requests with 503.
+Requests to `/mcp` without a valid token get a 401 that points the assistant at `/.well-known/oauth-protected-resource/mcp`, which names your keymaster. Tokens are accepted only in the `Authorization` header, only for this exact URL from your keymaster, and for at most an hour. A relay missing the device token or a keymaster variable refuses requests with 503.
 
 Relays deployed before OAuth also hold a `CLIENT_TOKEN` secret and an `ALLOW_QUERY_KEY` variable. Neither is read any more: run `bunx wrangler secret delete CLIENT_TOKEN` and remove the variable from the Worker's settings.
 

@@ -7,8 +7,7 @@ const identifiers = {
   CLOUDFLARE_ACCOUNT_ID: '1'.repeat(32),
   RELAY_ZONE_ID: '2'.repeat(32),
   RELAY_HOSTNAME: 'mcp.example.com',
-  KEYMASTER_ISSUER: 'https://api.keymaster.example.com',
-  KEYMASTER_OWNER_SUBJECT: 'owner',
+  KEYMASTER_URL: 'https://api.keymaster.example.com',
 };
 
 describe('public Wrangler template and configured deployment', () => {
@@ -18,7 +17,7 @@ describe('public Wrangler template and configured deployment', () => {
       expect(workflow).toContain(`${name}: ` + '${{ secrets.' + name + ' }}');
       expect(workflow).not.toContain(`${name}: ` + '${{ vars.' + name + ' }}');
     }
-    for (const name of ['KEYMASTER_ISSUER', 'KEYMASTER_OWNER_SUBJECT']) {
+    for (const name of ['KEYMASTER_URL']) {
       expect(workflow).toContain(`${name}: ` + '${{ vars.' + name + ' }}');
     }
     expect(workflow).toContain("github.event_name != 'pull_request' && vars.DEPLOY_RELAY == 'true'");
@@ -40,8 +39,7 @@ describe('public Wrangler template and configured deployment', () => {
       durable_objects: base.durable_objects,
       migrations: base.migrations,
       vars: {
-        KEYMASTER_ISSUER: identifiers.KEYMASTER_ISSUER,
-        KEYMASTER_OWNER_SUBJECT: 'owner',
+        KEYMASTER_URL: identifiers.KEYMASTER_URL,
         MCP_RESOURCE_URL: 'https://mcp.example.com/mcp',
       },
       account_id: identifiers.CLOUDFLARE_ACCOUNT_ID,
@@ -51,7 +49,7 @@ describe('public Wrangler template and configured deployment', () => {
     expect(base).not.toHaveProperty('account_id');
   });
 
-  it.each(['CLOUDFLARE_ACCOUNT_ID', 'RELAY_ZONE_ID', 'RELAY_HOSTNAME', 'KEYMASTER_ISSUER', 'KEYMASTER_OWNER_SUBJECT'])(
+  it.each(['CLOUDFLARE_ACCOUNT_ID', 'RELAY_ZONE_ID', 'RELAY_HOSTNAME', 'KEYMASTER_URL'])(
     'fails closed without %s', key => {
       expect(() => productionConfig(base, { ...identifiers, [key]: '' })).toThrow(`Missing ${key}`);
     },
@@ -64,9 +62,8 @@ describe('public Wrangler template and configured deployment', () => {
       ['RELAY_HOSTNAME', 'https://mcp.example.com/path'],
       ['RELAY_HOSTNAME', '*.example.com'],
       ['RELAY_HOSTNAME', 'localhost:8787'],
-      ['KEYMASTER_ISSUER', 'http://api.keymaster.example.com'],
-      ['KEYMASTER_ISSUER', 'https://api.keymaster.example.com/'],
-      ['KEYMASTER_OWNER_SUBJECT', 'two words'],
+      ['KEYMASTER_URL', 'http://api.keymaster.example.com'],
+      ['KEYMASTER_URL', 'https://api.keymaster.example.com/'],
     ]) {
       expect(() => productionConfig(base, { ...identifiers, [key]: value })).toThrow();
     }
