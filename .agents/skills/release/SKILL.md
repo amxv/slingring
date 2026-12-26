@@ -116,17 +116,17 @@ Treat crates.io publication as a separate publication channel with its own authe
 ## The Mac app
 
 cargo-dist builds Linux only. When `v*` is pushed, `.github/workflows/release-macos.yml` waits for the
-GitHub Release and runs `scripts/release-mac.sh`, which builds the tagged CLI and app for Apple silicon,
-signs them with `apps/menubar/signing/release.pem`, tries `docs/public/install.sh` in a throwaway home and
-uploads `slingring_darwin_arm64.tar.gz` with its checksum.
+GitHub Release. Its Linux job cross-compiles the tagged CLI for Apple silicon, so Rust never needs a Mac.
+Its Mac job passes that CLI to `scripts/release-mac.sh`, which builds the Swift app, signs both with
+`apps/menubar/signing/release.pem`, tries `docs/public/install.sh` in a throwaway home and uploads `slingring_darwin_arm64.tar.gz` with its checksum.
 
 If no Mac runner has started about 10 minutes after the release appeared, publish from the maintainer's
-Mac. Rust is never compiled there: check out the tag's commit, then
+Mac, with the CLI from the same run:
 
 ```bash
-boatparty run mac
-boatparty fetch target/aarch64-apple-darwin/release/slingring /tmp/slingring
-just release-mac X.Y.Z --cli /tmp/slingring
+run="$(gh run list --workflow release-macos.yml --branch vX.Y.Z --limit 1 --json databaseId --jq '.[0].databaseId')"
+gh run download "$run" --name macos-cli --dir /tmp/slingring-cli
+just release-mac X.Y.Z --cli /tmp/slingring-cli/slingring
 ```
 
 It uses the key in the login Keychain, stops the waiting run and never replaces a published download.

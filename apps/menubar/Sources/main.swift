@@ -22,6 +22,7 @@ private final class SingleInstanceLock {
 
 private struct CommandResult { let code: Int32; let output: String }
 
+@MainActor
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var status: NSStatusItem!
@@ -163,7 +164,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         return value
     }
 
-    private func run(_ arguments: [String], completion: @escaping (CommandResult) -> Void) {
+    private func run(_ arguments: [String], completion: @escaping @MainActor (CommandResult) -> Void) {
         let executable = cliURL()
         DispatchQueue.global(qos: .utility).async {
             let process = Process()

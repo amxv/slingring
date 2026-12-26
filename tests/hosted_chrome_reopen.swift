@@ -6,7 +6,7 @@ import Foundation
 func check(_ result: Bool, _ message: String) throws {
     if !result { throw NSError(domain: message, code: 1) }
 }
-func until(_ seconds: Double, _ predicate: () -> Bool) -> Bool {
+@MainActor func until(_ seconds: Double, _ predicate: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(seconds)
     while Date() < deadline {
         if predicate() { return true }
@@ -22,7 +22,7 @@ let bundle = URL(fileURLWithPath: "/Applications/Google Chrome.app")
 let chrome = bundle.appendingPathComponent("Contents/MacOS/Google Chrome")
 let manager = FileManager.default
 let temp = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-func directory(_ url: URL) throws {
+@MainActor func directory(_ url: URL) throws {
     try manager.createDirectory(at: url, withIntermediateDirectories: false,
                                 attributes: [.posixPermissions: 0o700])
 }
@@ -30,7 +30,7 @@ try directory(temp)
 defer { try? manager.removeItem(at: temp) }
 try check(NSRunningApplication.runningApplications(withBundleIdentifier: chromeID).isEmpty,
           "runner already has Chrome open")
-func checkNormalLaunch(_ profile: URL, phase: String) throws {
+@MainActor func checkNormalLaunch(_ profile: URL, phase: String) throws {
     let launcher = Process()
     launcher.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     launcher.arguments = ["-a", bundle.path, "--args", "--no-first-run",

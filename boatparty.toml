@@ -12,30 +12,7 @@ name = "slingring"
 # `boatparty preset show <name>` prints one.
 presets = ["rust"]
 
-[run.env]
-PATH = "/usr/local/zig:$PATH"
-
-# `boatparty run mac` cross-compiles the Apple Silicon CLI with cargo-zigbuild. Fetch it and pass it to
-# scripts/release-mac.sh --cli when a Mac release is published without a GitHub Mac runner.
-[[ensure]]
-name = "macos-cross"
-after = "rust-toolchain"
-requires = ["Cargo.toml"]
-key_files = ["boatparty.toml"]
-timeout_seconds = 1200
-run = '''
-set -e
-rustup target add aarch64-apple-darwin
-command -v cargo-zigbuild >/dev/null || cargo install --locked cargo-zigbuild --version 0.24.1
-if ! [ -x /usr/local/zig/zig ]; then
-  tmp=$(mktemp -d)
-  curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz | tar -xJ -C "$tmp"
-  sudo rm -rf /usr/local/zig && sudo mv "$tmp/zig-linux-x86_64-0.13.0" /usr/local/zig
-fi
-'''
-
 [commands]
 # `boatparty run <name> [args...]` runs one of these lines in the
 # sandbox's checkout with the arguments appended.
 test = "cargo test --locked"
-mac = "SDKROOT=$(scripts/macos-sdkroot.sh) cargo zigbuild --locked --release --target aarch64-apple-darwin"

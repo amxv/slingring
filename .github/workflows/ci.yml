@@ -33,13 +33,7 @@ on:
       - "tests/**"
       - "extension/**"
       - "apps/menubar/**"
-  workflow_dispatch:
-    inputs:
-      macos_runner:
-        description: macOS image for the desktop lifecycle test
-        type: choice
-        options: [macos-15, macos-26]
-        default: macos-15
+  workflow_dispatch: # also runs the desktop lifecycle test
 
 permissions:
   contents: read
@@ -53,11 +47,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ["${{ inputs.macos_runner || 'macos-15' }}", ubuntu-24.04]
+        os: [xcode-27, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
         uses: actions/checkout@v6
+
+      # The runner's default is Xcode 27.1.
+      - name: Select Xcode 27.3
+        if: runner.os == 'macOS'
+        run: |
+          echo "DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer" >>"$GITHUB_ENV"
+          DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer swift --version
 
       - name: Install Rust 1.99.1
         uses: dtolnay/rust-toolchain@stable
@@ -97,7 +98,7 @@ jobs:
 
       - name: Verify normal Chrome opens after an interrupted headless launch
         if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch'
-        run: swift tests/hosted_chrome_reopen.swift "$PWD/target/debug/slingring"
+        run: swift -swift-version 6 tests/hosted_chrome_reopen.swift "$PWD/target/debug/slingring"
 
   web-components:
     runs-on: ubuntu-latest
