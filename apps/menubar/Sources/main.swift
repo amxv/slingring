@@ -6,9 +6,7 @@ private let product = "Slingring"
 private let docsAddress = "https://slingring.ashray.xyz/docs/"
 
 private func cliURL() -> URL {
-    let adjacent = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("slingring")
-    if FileManager.default.isExecutableFile(atPath: adjacent.path) { return adjacent }
-    return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/slingring")
+    Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/slingring")
 }
 
 private final class SingleInstanceLock {

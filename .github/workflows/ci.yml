@@ -92,7 +92,7 @@ jobs:
           mkdir -p tmp/ci
           cp target/debug/slingring tmp/ci/slingring
           version="$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
-          bash apps/menubar/build.sh "$PWD/tmp/ci/Slingring.app" arm64 "$version"
+          bash apps/menubar/build.sh "$PWD/tmp/ci/Slingring.app" "$version" tmp/ci/slingring
           tmp/ci/Slingring.app/Contents/MacOS/slingring-menubar --check
 
       - name: Verify normal Chrome opens after an interrupted headless launch

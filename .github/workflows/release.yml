@@ -294,14 +294,3 @@ jobs:
         with:
           persist-credentials: false
           submodules: recursive
-
-  custom-publish-menubar:
-    needs:
-      - plan
-      - announce
-    uses: ./.github/workflows/publish-menubar.yml
-    with:
-      plan: ${{ needs.plan.outputs.val }}
-    secrets: inherit
-    permissions:
-      "contents": "write"

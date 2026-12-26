@@ -113,17 +113,25 @@ cargo publish --dry-run
 
 Treat crates.io publication as a separate publication channel with its own authentication/trusted-publisher state.
 
-## Optional Swift macOS menu bar release
+## The Mac app
 
-For direct projects containing apps/menubar, dist-workspace.toml must retain
-the custom post-announce job pointing to .github/workflows/publish-menubar.yml.
-The latter publishes two ad-hoc-signed Swift .app + Rust CLI archives and
-matching checksum sidecars after cargo-dist creates the release. The website's
-macOS install.sh should download this paired archive, install it with no
-quarantine metadata, verify its signature and relaunch the app if previously
-running. Check both architecture assets and use dist generate --check; do not
-hand-edit the generated main release.yml. Without the flag, none of these app
-artifacts/jobs should exist.
+cargo-dist builds Linux only. When `v*` is pushed, `.github/workflows/release-macos.yml` waits for the
+GitHub Release and runs `scripts/release-mac.sh`, which builds the tagged CLI and app for Apple silicon,
+signs them with `apps/menubar/signing/release.pem`, tries `docs/public/install.sh` in a throwaway home and
+uploads `slingring_darwin_arm64.tar.gz` with its checksum.
+
+If no Mac runner has started about 10 minutes after the release appeared, publish from the maintainer's
+Mac. Rust is never compiled there: check out the tag's commit, then
+
+```bash
+boatparty run mac
+boatparty fetch target/aarch64-apple-darwin/release/slingring /tmp/slingring
+just release-mac X.Y.Z --cli /tmp/slingring
+```
+
+It uses the key in the login Keychain, stops the waiting run and never replaces a published download.
+Push the tag before `main` when `install.sh` changes in a way the previous release cannot satisfy: the
+website deploys from `main`.
 
 ## 6. Commit and push release preparation
 

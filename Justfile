@@ -60,3 +60,7 @@ release-tag version:
     fi
     git tag "v{{ version }}"
     git push origin "v{{ version }}"
+
+# Build, sign and publish the Mac download of a pushed tag: just release-mac X.Y.Z [--cli FILE]
+release-mac *args:
+    scripts/release-mac.sh "$@"

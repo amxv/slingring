@@ -102,86 +102,145 @@ echo "$url" >> "$FIXTURES/urls"
         result=self.run_browser();self.assertNotEqual(result.returncode,0)
         self.assertIn('Apple Silicon',result.stderr)
         self.assertFalse((self.state/'browser').exists())
-    def test_main_installer_installs_browser_before_cli_replacement(self):
-        cli='''#!/bin/sh
+    # The main installer. Fixtures stand in for the CLI, the app, codesign and the chip check.
+    CLI=r'''#!/bin/sh
 set -eu
+log() { echo "$*" >> "$EVENT_LOG"; }
 case "$1" in
- --version) echo 'slingring 0.2.0';;
- browser) echo browser-installed >> "$EVENT_LOG";;
- login) echo "login-$2-${3:-}" >> "$EVENT_LOG";;
- *) exit 1;;
+ --version) echo 'slingring VERSION';;
+ status) echo '{"running":'"$(cat "$FIXTURES/running" 2>/dev/null || echo false)"',"active_tasks":'"$(cat "$FIXTURES/active" 2>/dev/null || echo 0)"'}';;
+ *) log "VERSION $*";;
 esac
 '''
-        asset='slingring_darwin_arm64.tar.gz'
-        self.archive(self.fixtures/asset,[('slingring',cli,0o755),('Slingring.app/Contents/MacOS/slingring-menubar','#!/bin/sh\nexit 0\n',0o755),('LICENSE','fixture',0o644)])
-        (self.fixtures/(asset+'.sha256')).write_text(hashlib.sha256((self.fixtures/asset).read_bytes()).hexdigest()+'\n')
-        self.stub('gh','''case "$1 $2" in
- "auth status") exit 0;;
- "api repos/amxv/slingring/releases/latest") echo v0.2.0; exit 0;;
- "release download")
- name=; output=; while [ "$#" -gt 0 ]; do case "$1" in --pattern) name=$2;shift 2;; --output) output=$2;shift 2;; *) shift;; esac;done
- cp "$FIXTURES/$name" "$output";;
- *) exit 1;; esac''')
-        result=subprocess.run(['/bin/sh',str(ROOT/'docs/public/install.sh')],env=self.env,capture_output=True,text=True,timeout=20)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertTrue((self.home/'install/slingring').is_file())
-        self.assertEqual((self.base/'events').read_text().splitlines(),['browser-installed','login-setup-'])
-        self.assertIn('Chrome Profile',result.stdout)
+    APP=r'''#!/bin/sh
+set -eu
+case "$1" in
+ --check) [ -x "$(dirname "$0")/../Helpers/slingring" ];;
+ --login-item-status) echo '{"enabled":x,"state":"'"$(cat "$FIXTURES/login-item" 2>/dev/null || echo not_registered)"'"}';;
+ *) echo "app VERSION $1" >> "$EVENT_LOG";;
+esac
+'''
+    PLIST='<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.amxv.slingring.menubar</string></dict></plist>'
 
-    def test_upgrade_calls_migration_without_resetting_saved_opt_outs(self):
-        old_cli='''#!/bin/sh
-set -eu
-case "$1" in
- status) echo '{"running":false,"active_tasks":0}';;
- --version) echo 'slingring 0.5.1';;
- *) exit 1;;
-esac
-'''
-        new_cli='''#!/bin/sh
-set -eu
-case "$1" in
- --version) echo 'slingring 0.6.0';;
- browser) echo browser-installed >> "$EVENT_LOG";;
- login)
-   [ "$2" = setup ] && [ "${3:-}" = --upgrade ] || exit 1
-   echo "login-setup-upgrade" >> "$EVENT_LOG"
-   # A real CLI performs the migration. This fixture asserts the installer
-   # cannot remove or overwrite existing preference data during replacement.
-   [ -f "$SLINGRING_HOME/login-preferences.json" ] || exit 1;;
- *) exit 1;;
-esac
-'''
-        target=self.home/'install/slingring';target.parent.mkdir()
-        target.write_text(old_cli);target.chmod(0o755)
-        app=target.parent/'Slingring.app/Contents/MacOS'
-        app.mkdir(parents=True)
-        (app/'slingring-menubar').write_text('#!/bin/sh\nexit 0\n')
-        (app/'slingring-menubar').chmod(0o755)
-        self.state.mkdir()
-        saved='{"menu_bar":false,"service":false}'
-        (self.state/'login-preferences.json').write_text(saved)
+    def main_fixture(self, version='0.8.2', signed=True):
+        self.stub('sysctl','echo 1')
+        self.stub('gh','exit 1')
+        # A bundle counts as signed when its app file says so. Moving it onto a "broken" path fails.
+        self.stub('codesign',r'''for last; do :; done
+case "$last" in *.app) app=$last;; *) app=${last%/Contents/*};; esac
+[ ! -e "$FIXTURES/broken" ] || case "$app" in "$HOME/Applications/"*) exit 1;; esac
+if [ "$1" = -d ]; then
+ ! grep -q '^# release$' "$app/Contents/MacOS/slingring-menubar" || echo 'designated => release'; exit 0
+fi
+case "$*" in *-R=*) grep -q '^# release$' "$app/Contents/MacOS/slingring-menubar";; esac''')
         asset='slingring_darwin_arm64.tar.gz'
-        self.archive(self.fixtures/asset,[('slingring',new_cli,0o755),
-            ('Slingring.app/Contents/MacOS/slingring-menubar','#!/bin/sh\nexit 0\n',0o755),
+        mark='# release\n' if signed else ''
+        self.archive(self.fixtures/asset,[
+            ('Slingring.app/Contents/Info.plist',self.PLIST,0o644),
+            ('Slingring.app/Contents/MacOS/slingring-menubar',self.APP.replace('VERSION',version)+mark,0o755),
+            ('Slingring.app/Contents/Helpers/slingring',self.CLI.replace('VERSION',version),0o755),
             ('LICENSE','fixture',0o644)])
         (self.fixtures/(asset+'.sha256')).write_text(hashlib.sha256((self.fixtures/asset).read_bytes()).hexdigest()+'\n')
-        self.stub('gh','''case "$1 $2" in
- "auth status") exit 0;;
- "release download")
- name=; output=; while [ "$#" -gt 0 ]; do case "$1" in --pattern) name=$2;shift 2;; --output) output=$2;shift 2;; *) shift;; esac;done
- cp "$FIXTURES/$name" "$output";;
- *) exit 1;; esac''')
-        env={**self.env,'CLI_VERSION':'0.6.0'}
-        result=subprocess.run(['/bin/sh',str(ROOT/'docs/public/install.sh'),'upgrade'],env=env,capture_output=True,text=True,timeout=20)
-        self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('slingring 0.6.0',subprocess.run([str(target),'--version'],capture_output=True,text=True).stdout)
+        self.env['CLI_VERSION']=version
+        self.app=self.home/'Applications/Slingring.app'
+        self.link=self.home/'install/slingring'
+    def legacy(self):
+        """An install from before 0.8.2: the CLI and the app side by side."""
+        self.link.parent.mkdir()
+        self.link.write_text(self.CLI.replace('VERSION','0.8.1'));self.link.chmod(0o755)
+        exe=self.link.parent/'Slingring.app/Contents/MacOS/slingring-menubar';exe.parent.mkdir(parents=True)
+        exe.write_text(self.APP.replace('VERSION','0.8.1'));exe.chmod(0o755)
+        (exe.parents[1]/'Info.plist').write_text(self.PLIST)
+        self.env['CLI_UPGRADE_TARGET']=str(self.link)
+    def run_main(self, action='upgrade'):
+        return subprocess.run(['/bin/sh',str(ROOT/'docs/public/install.sh'),action],
+            env=self.env,capture_output=True,text=True,timeout=30)
+    def events(self):
+        path=self.base/'events'
+        return path.read_text().splitlines() if path.exists() else []
+    def assert_moved(self, version):
+        self.assertEqual(os.readlink(self.link),str(self.app/'Contents/Helpers/slingring'))
+        self.assertIn(version,subprocess.run([str(self.link),'--version'],env=self.env,capture_output=True,text=True).stdout)
+        self.assertEqual(sorted(p.name for p in self.link.parent.iterdir()),['slingring'])
+        self.assertEqual([p.name for p in self.app.parent.iterdir()],['Slingring.app'])
+
+    def test_fresh_install_puts_the_app_in_applications_and_links_the_cli(self):
+        self.main_fixture()
+        result=self.run_main('install');self.assertEqual(result.returncode,0,result.stderr)
+        self.assert_moved('0.8.2')
+        self.assertEqual(self.events(),['0.8.2 browser install','0.8.2 login setup'])
+        self.assertIn('Chrome Profile',result.stdout)
+        self.assertIn("Use 'slingring upgrade'",self.run_main('install').stderr)
+
+    def test_upgrade_moves_an_old_install_and_its_login_item(self):
+        self.main_fixture();self.legacy()
+        (self.fixtures/'login-item').write_text('enabled')
+        self.state.mkdir();saved='{"menu_bar":true,"service":false}'
+        (self.state/'login-preferences.json').write_text(saved)
+        result=self.run_main();self.assertEqual(result.returncode,0,result.stderr)
+        self.assert_moved('0.8.2')
+        self.assertEqual(self.events(),['0.8.2 browser install','app 0.8.1 --login-item-off',
+            'app 0.8.2 --login-item-on','0.8.2 login setup --upgrade'])
         self.assertEqual((self.state/'login-preferences.json').read_text(),saved)
-        self.assertEqual((self.base/'events').read_text().splitlines(),['browser-installed','login-setup-upgrade'])
+        # The next update starts from the new place.
+        self.main_fixture('0.8.3');self.env['CLI_UPGRADE_TARGET']=str(self.app/'Contents/Helpers/slingring')
+        result=self.run_main();self.assertEqual(result.returncode,0,result.stderr)
+        self.assert_moved('0.8.3')
+        # Run by hand, without a target, it finds the app through the link.
+        self.main_fixture('0.8.4');del self.env['CLI_UPGRADE_TARGET']
+        result=self.run_main();self.assertEqual(result.returncode,0,result.stderr)
+        self.assert_moved('0.8.4')
+
+    def test_move_keeps_a_login_item_off_or_denied(self):
+        for state,expected in (('not_registered',[]),('requires_approval',['0.8.2 login menu-bar off'])):
+            with self.subTest(state=state):
+                self.main_fixture();self.legacy()
+                (self.fixtures/'login-item').write_text(state)
+                result=self.run_main();self.assertEqual(result.returncode,0,result.stderr)
+                self.assertEqual(self.events(),['0.8.2 browser install',*expected,'0.8.2 login setup --upgrade'])
+                shutil.rmtree(self.home/'install');shutil.rmtree(self.home/'Applications');(self.base/'events').unlink()
+
+    def test_upgrade_restarts_a_running_service_through_the_new_cli(self):
+        self.main_fixture();self.legacy();(self.fixtures/'running').write_text('true')
+        result=self.run_main();self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.events(),['0.8.2 browser install','0.8.1 service stop',
+            '0.8.2 login setup --upgrade','0.8.2 service start'])
+
+    def assert_old_install_untouched(self, result, message):
+        self.assertNotEqual(result.returncode,0,result.stdout)
+        self.assertIn(message,result.stderr)
+        self.assertFalse(self.link.is_symlink())
+        self.assertIn('0.8.1',self.link.read_text())
+        self.assertTrue((self.link.parent/'Slingring.app/Contents/MacOS/slingring-menubar').is_file())
+        self.assertEqual(sorted(p.name for p in self.link.parent.iterdir()),['Slingring.app','slingring'])
+        self.assertFalse(self.app.exists())
+
+    def test_refused_and_failed_upgrades_keep_the_old_install(self):
+        self.main_fixture(signed=False);self.legacy()
+        self.assert_old_install_untouched(self.run_main(),"not signed with Slingring's release certificate")
+        self.main_fixture();(self.fixtures/'active').write_text('1')
+        self.assert_old_install_untouched(self.run_main(),'A task is active')
+        (self.fixtures/'active').unlink()
+        sums=self.fixtures/'slingring_darwin_arm64.tar.gz.sha256';sums.write_text('0'*64+'\n')
+        self.assert_old_install_untouched(self.run_main(),'Checksum mismatch')
+        # The swap itself fails: the app, the CLI, the login item and the service all come back.
+        self.main_fixture();(self.fixtures/'broken').write_text('')
+        (self.fixtures/'login-item').write_text('enabled');(self.fixtures/'running').write_text('true')
+        (self.base/'events').unlink()
+        self.assert_old_install_untouched(self.run_main(),'restored the previous version')
+        self.assertEqual(self.events(),['0.8.2 browser install','0.8.1 service stop','app 0.8.1 --login-item-off',
+            'app 0.8.1 --login-item-on','0.8.1 service start'])
+
+    def test_intel_macs_are_refused(self):
+        self.main_fixture();self.stub('sysctl','exit 1')
+        result=self.run_main('install');self.assertNotEqual(result.returncode,0)
+        self.assertIn('Apple Silicon',result.stderr)
+        self.assertFalse(self.app.exists())
 
     def test_upgrade_waits_for_old_daemon_to_exit_before_replacing_its_executable(self):
         compiler=shutil.which('cc')
         if compiler is None: self.skipTest('Apple command-line tools are required for this macOS lifecycle test')
-        target=self.home/'install/slingring';target.parent.mkdir()
+        self.main_fixture();self.legacy()
         source=self.base/'daemon-fixture.c'
         source.write_text(r'''
 #include <stdio.h>
@@ -212,227 +271,29 @@ int main(int argc, char **argv) {
     FILE *f = fopen(stop, "w"); if (!f) return 2; fclose(f);
     return 0;
   }
-  if (!strcmp(argv[1], "--version")) { puts("slingring 0.6.0"); return 0; }
+  if (!strcmp(argv[1], "--version")) { puts("slingring 0.8.1"); return 0; }
   return 2;
 }
 ''')
-        subprocess.run([compiler,'-Wall','-Werror',str(source),'-o',str(target)],check=True,capture_output=True)
-        old_app=target.parent/'Slingring.app/Contents/MacOS'
-        old_app.mkdir(parents=True)
-        (old_app/'slingring-menubar').write_text('#!/bin/sh\nexit 0\n')
-        (old_app/'slingring-menubar').chmod(0o755)
-        next_cli='''#!/bin/sh
-set -eu
-case "$1" in
- --version) echo 'slingring 0.6.1';;
- browser) echo browser-installed >> "$EVENT_LOG";;
- login) echo login-setup >> "$EVENT_LOG";;
- *) exit 1;;
-esac
-'''
-        asset='slingring_darwin_arm64.tar.gz'
-        self.archive(self.fixtures/asset,[('slingring',next_cli,0o755),
-            ('Slingring.app/Contents/MacOS/slingring-menubar','#!/bin/sh\nexit 0\n',0o755),
-            ('LICENSE','fixture',0o644)])
-        (self.fixtures/(asset+'.sha256')).write_text(hashlib.sha256((self.fixtures/asset).read_bytes()).hexdigest()+'\n')
-        self.stub('gh','''case "$1 $2" in
- "auth status") exit 0;;
- "release download")
- name=; output=; while [ "$#" -gt 0 ]; do case "$1" in --pattern) name=$2;shift 2;; --output) output=$2;shift 2;; *) shift;; esac;done
- cp "$FIXTURES/$name" "$output";;
- *) exit 1;; esac''')
-        env={**self.env,'CLI_VERSION':'0.6.1','FIXTURE_DAEMON_DIR':str(self.base)}
-        daemon=subprocess.Popen([str(target),'daemon'],env=env)
+        subprocess.run([compiler,'-Wall','-Werror',str(source),'-o',str(self.link)],check=True,capture_output=True)
+        env={**self.env,'FIXTURE_DAEMON_DIR':str(self.base)}
+        daemon=subprocess.Popen([str(self.link),'daemon'],env=env)
         try:
             for _ in range(100):
                 if (self.base/'started').exists(): break
                 time.sleep(0.01)
             self.assertTrue((self.base/'started').exists())
+            self.env=env
             begin=time.monotonic()
-            result=subprocess.run(['/bin/sh',str(ROOT/'docs/public/install.sh'),'upgrade'],
-                env=env,capture_output=True,text=True,timeout=20)
+            result=self.run_main()
             elapsed=time.monotonic()-begin
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertTrue((self.base/'finished').exists(),'installer replaced signed CLI before old daemon fully exited')
             self.assertGreater(elapsed,0.7)
-            self.assertEqual((self.base/'events').read_text().splitlines(),['browser-installed','login-setup'])
+            self.assert_moved('0.8.2')
         finally:
             if daemon.poll() is None: daemon.kill()
             daemon.wait(timeout=5)
-
-    def signing_fixture(self, installed=True, identity=None, app_identity=None):
-        self.env['CLI_VERSION']='0.6.2'
-        self.env['MOCK_SIGNING_IDENTITY']='A'*40
-        self.stub('security', '''[ "$1 $2 $3" = 'find-identity -p codesigning' ] || exit 1
-[ "${MOCK_IDENTITY_MISSING:-0}" != 1 ] || exit 0
-printf '  1) %s "Slingring Local Development"\\n' "$MOCK_SIGNING_IDENTITY"''')
-        self.stub('openssl', '''input=
-while [ "$#" -gt 0 ]; do case "$1" in -in) input=$2; shift 2;; *) shift;; esac; done
-printf 'sha1 Fingerprint=%s\\n' "$(cat "$input")"''')
-        signer=self.bin/'codesign'
-        signer.write_text(r'''#!/usr/bin/env python3
-import os
-from pathlib import Path
-import re
-import sys
-args=sys.argv[1:]
-target=Path(args[-1])
-is_app=target.is_dir()
-payload=target/'Contents/MacOS/slingring-menubar' if is_app else target
-text=payload.read_bytes().decode('utf-8',errors='replace')
-kind='app' if is_app else 'cli'
-def marker(name,default=''):
-    values=re.findall(r'^# mock-'+name+r'=(.*)$',text,re.M)
-    return values[-1] if values else default
-identity=marker('identity')
-identifier=marker('identifier','com.amxv.slingring.'+('menubar' if is_app else 'cli'))
-requirement=marker('requirement','identifier "'+identifier+'" and anchor H"'+identity+'"')
-if '--display' in args:
-    # This optional-argument flag requires '=' on macOS. A separate prefix is
-    # treated as another code path, so accepting it would hide a real failure.
-    if '--extract-certificates' in args: sys.exit(1)
-    certificate_flags=[arg for arg in args if arg.startswith('--extract-certificates=')]
-    if certificate_flags:
-        if not identity: sys.exit(1)
-        Path(certificate_flags[0].split('=',1)[1]+'0').write_text(identity)
-    elif '--requirements' in args: print(('# ' if not marker('requirement') else '')+'designated => '+requirement)
-    else:
-        print('Identifier='+identifier)
-        print('Authority=Slingring Local Development' if identity else 'Signature=adhoc')
-    sys.exit(0)
-if '--sign' in args:
-    if os.environ.get('MOCK_SIGN_FAIL')==kind: sys.exit(1)
-    identity=args[args.index('--sign')+1]
-    identifier=args[args.index('--identifier')+1]
-    requirement='identifier "'+identifier+'" and anchor H"'+identity+'"'
-    if '--requirements' in args:
-        requirement=Path(args[args.index('--requirements')+1]).read_text().strip().removeprefix('designated => ')
-    if os.environ.get('MOCK_CHANGE_REQUIREMENT')==kind: requirement+=' and never'
-    payload.write_text(text+'\n# mock-identity='+identity+'\n# mock-identifier='+identifier+'\n# mock-requirement='+requirement+'\n')
-    with open(os.environ['EVENT_LOG'],'a') as out: out.write('sign-'+kind+'\n')
-    sys.exit(0)
-if '--verify' in args:
-    if os.environ.get('MOCK_VERIFY_FAIL')==kind and '.slingring-stage.' in str(target): sys.exit(1)
-    if '--test-requirement' in args:
-        if args[args.index('--test-requirement')+1] != '='+requirement: sys.exit(1)
-    sys.exit(0)
-sys.exit(2)
-''')
-        signer.chmod(0o755)
-        new_cli='''#!/bin/sh
-set -eu
-case "$1" in
- --version) echo 'slingring 0.6.2';;
- browser) echo browser-installed >> "$EVENT_LOG";;
- login) echo login-setup >> "$EVENT_LOG";;
- service) echo service-start >> "$EVENT_LOG";;
- *) exit 1;;
-esac
-'''
-        asset='slingring_darwin_arm64.tar.gz'
-        self.archive(self.fixtures/asset,[('slingring',new_cli,0o755),
-            ('Slingring.app/Contents/MacOS/slingring-menubar','#!/bin/sh\nexit 0\n',0o755)])
-        (self.fixtures/(asset+'.sha256')).write_text(hashlib.sha256((self.fixtures/asset).read_bytes()).hexdigest()+'\n')
-        self.stub('gh','exit 1')
-        if installed:
-            target=self.home/'install/slingring';target.parent.mkdir()
-            target.write_text('''#!/bin/sh
-set -eu
-case "$1" in
- status) echo '{"running":true,"active_tasks":0}';;
- service) echo service-stop >> "$EVENT_LOG";;
- --version) echo 'slingring 0.6.1';;
- *) exit 1;;
-esac
-'''+ ('\n# mock-identity='+identity+'\n' if identity else ''))
-            target.chmod(0o755)
-            app=target.parent/'Slingring.app/Contents/MacOS/slingring-menubar'
-            app.parent.mkdir(parents=True)
-            app.write_text('#!/bin/sh\nexit 0\n'+ ('# mock-identity='+app_identity+'\n' if app_identity else ''))
-            app.chmod(0o755)
-            self.old_cli=target.read_bytes(); self.old_app=app.read_bytes()
-
-    def run_main(self, action='upgrade'):
-        return subprocess.run(['/bin/sh',str(ROOT/'docs/public/install.sh'),action],
-            env=self.env,capture_output=True,text=True,timeout=20)
-
-    def assert_signing_failure_preserves_installation(self, result):
-        self.assertNotEqual(result.returncode,0,result.stdout+result.stderr)
-        self.assertEqual((self.home/'install/slingring').read_bytes(),self.old_cli)
-        self.assertEqual((self.home/'install/Slingring.app/Contents/MacOS/slingring-menubar').read_bytes(),self.old_app)
-        events=(self.base/'events').read_text() if (self.base/'events').exists() else ''
-        self.assertNotIn('service-stop',events)
-        self.assertNotIn('browser-installed',events)
-        self.assertNotIn('login-setup',events)
-
-    def test_explicit_identity_signs_both_files_before_initial_install(self):
-        self.signing_fixture(installed=False)
-        self.env['CLI_CODESIGN_IDENTITY']='a'*40
-        result=self.run_main('install'); self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('# mock-identity='+'A'*40,(self.home/'install/slingring').read_text())
-        self.assertIn('# mock-identity='+'A'*40,(self.home/'install/Slingring.app/Contents/MacOS/slingring-menubar').read_text())
-        self.assertEqual((self.base/'events').read_text().splitlines(),['sign-cli','sign-app','browser-installed','login-setup'])
-
-    def test_upgrade_preserves_existing_signer_and_both_designated_requirements(self):
-        self.signing_fixture(identity='A'*40,app_identity='A'*40)
-        target=self.home/'install/slingring'
-        with target.open('a') as out: out.write('# mock-identifier=local.custom.slingring\n# mock-requirement=identifier "local.custom.slingring" and anchor H"'+'A'*40+'"\n')
-        result=self.run_main(); self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('# mock-identity='+'A'*40,target.read_text())
-        self.assertIn('# mock-identifier=local.custom.slingring',target.read_text())
-        self.assertIn('# mock-requirement=identifier "local.custom.slingring" and anchor H"'+'A'*40+'"',target.read_text())
-        self.assertEqual((self.base/'events').read_text().splitlines(),['sign-cli','sign-app','browser-installed','service-stop','login-setup','service-start'])
-
-    def test_explicit_identity_migrates_adhoc_upgrade_without_changing_identifiers(self):
-        self.signing_fixture()
-        self.env['CLI_CODESIGN_IDENTITY']='A'*40
-        result=self.run_main(); self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('# mock-identifier=com.amxv.slingring.cli',(self.home/'install/slingring').read_text())
-        self.assertIn('# mock-identifier=com.amxv.slingring.menubar',(self.home/'install/Slingring.app/Contents/MacOS/slingring-menubar').read_text())
-
-    def test_missing_existing_identity_cannot_downgrade_to_adhoc(self):
-        self.signing_fixture(identity='A'*40,app_identity='A'*40)
-        self.env['MOCK_IDENTITY_MISSING']='1'
-        result=self.run_main(); self.assert_signing_failure_preserves_installation(result)
-        self.assertIn('unavailable in Keychain',result.stderr)
-
-    def test_explicit_different_identity_cannot_rotate_existing_signer(self):
-        self.signing_fixture(identity='A'*40,app_identity='A'*40)
-        self.env['CLI_CODESIGN_IDENTITY']='B'*40
-        result=self.run_main(); self.assert_signing_failure_preserves_installation(result)
-        self.assertIn('Refusing to change',result.stderr)
-
-    def test_conflicting_app_and_cli_signers_abort_safely(self):
-        self.signing_fixture(identity='A'*40,app_identity='B'*40)
-        result=self.run_main(); self.assert_signing_failure_preserves_installation(result)
-        self.assertIn('Refusing to change',result.stderr)
-
-    def test_signing_either_staged_file_can_fail_without_stopping_service(self):
-        for kind in ('cli','app'):
-            with self.subTest(kind=kind):
-                self.signing_fixture(identity='A'*40,app_identity='A'*40)
-                self.env['MOCK_SIGN_FAIL']=kind
-                self.assert_signing_failure_preserves_installation(self.run_main())
-                shutil.rmtree(self.home/'install')
-
-    def test_changed_designated_requirement_aborts_before_replacement(self):
-        self.signing_fixture(identity='A'*40,app_identity='A'*40)
-        self.env['MOCK_CHANGE_REQUIREMENT']='cli'
-        result=self.run_main(); self.assert_signing_failure_preserves_installation(result)
-        self.assertIn('designated requirement changed',result.stderr)
-
-    def test_failed_staged_cli_verification_preserves_working_installation(self):
-        self.signing_fixture(identity='A'*40,app_identity='A'*40)
-        self.env['MOCK_VERIFY_FAIL']='cli'
-        self.assert_signing_failure_preserves_installation(self.run_main())
-
-    def test_ambiguous_name_or_adhoc_identity_is_rejected(self):
-        self.signing_fixture()
-        for value in ('Slingring Local Development','-','A'*39):
-            with self.subTest(value=value):
-                self.env['CLI_CODESIGN_IDENTITY']=value
-                result=self.run_main(); self.assert_signing_failure_preserves_installation(result)
-                self.assertIn('40-digit SHA-1',result.stderr)
 
 
 if __name__=='__main__':unittest.main()

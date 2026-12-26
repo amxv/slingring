@@ -37,17 +37,18 @@ impl Preferences {
 }
 
 fn menu_bar(command: &str) -> Result<Value> {
-    // The companion CLI lives beside Slingring.app. Running the executable
-    // *inside the bundle* lets SMAppService.mainApp register the actual app,
+    // The CLI lives in Slingring.app/Contents/Helpers. Running the app's own
+    // executable lets SMAppService.mainApp register the actual app,
     // rather than creating a brittle AppleScript/System Events login item.
     let cli = std::env::current_exe()?.canonicalize()?;
     let exe = cli
         .parent()
+        .and_then(Path::parent)
         .context("cannot find Slingring's installation directory")?
-        .join("Slingring.app/Contents/MacOS/slingring-menubar");
+        .join("MacOS/slingring-menubar");
     ensure!(
         exe.is_file(),
-        "Slingring.app is missing next to the CLI at {}",
+        "this slingring is not inside Slingring.app; {} is missing",
         exe.display()
     );
     let output = Command::new(&exe)

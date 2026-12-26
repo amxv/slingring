@@ -1,18 +1,28 @@
 #!/bin/sh
-# Installs the macOS CLI and optional signed Swift app. Private releases use authenticated gh.
-# Public releases are ad-hoc signed. An explicit local identity can preserve
-# macOS permissions across upgrades; never change Keychain trust or quarantine.
+# macOS: installs Slingring.app, with the CLI inside it, into ~/Applications and links the command.
+# Linux: installs the CLI. Private releases use authenticated gh.
+# Mac releases are signed with Slingring's own certificate, so macOS sees every update as the same app
+# and keeps its permissions. This is not notarization; never change Keychain trust or quarantine.
 set -eu
 cli='slingring'
 binary='slingring'
 app='Slingring.app'
 app_exec='slingring-menubar'
+app_id='com.amxv.slingring.menubar'
+cli_id='com.amxv.slingring.cli'
+inner="Contents/Helpers/$cli"
+# SHA-1 of the release certificate. scripts/provision-signing.mjs writes it here.
+certificate='3054c80f22d03d130c71ab7912052896fb52bf42'
 repo='https://github.com/amxv/slingring'
 action=${1:-install}
 case "$action" in install|upgrade|--check) ;; *) echo "Usage: install.sh [upgrade|--check]" >&2; exit 2 ;; esac
 case "$(uname -s):$(uname -m)" in
-  Darwin:arm64|Darwin:aarch64) mac=1; arch=arm64 ;;
-  Darwin:*) echo 'Slingring supports Apple Silicon Macs only.' >&2; exit 1 ;;
+  Darwin:*)
+    # uname -m says x86_64 in a Rosetta terminal, so ask for the chip itself.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || {
+      echo 'Slingring supports Apple Silicon Macs only.' >&2; exit 1
+    }
+    mac=1; arch=arm64 ;;
   Linux:x86_64|Linux:amd64) mac=0; arch=x86_64 ;;
   *) echo 'Slingring supports Apple Silicon macOS and x86_64 Linux only.' >&2; exit 1 ;;
 esac
@@ -33,11 +43,35 @@ install_dir=${CLI_INSTALL_DIR:-"$HOME/.local/bin"}
 case "$install_dir" in /*) ;; *) echo 'CLI_INSTALL_DIR must be absolute' >&2; exit 1 ;; esac
 target=${CLI_UPGRADE_TARGET:-"$install_dir/$cli"}
 case "$target" in /*) ;; *) echo 'CLI_UPGRADE_TARGET must be absolute' >&2; exit 1 ;; esac
-install_dir=$(dirname "$target")
-app_dest="$install_dir/$app"
-if [ -L "$target" ] || { [ "$mac" = 1 ] && [ -L "$app_dest" ]; }; then
+is_slingring() {
+  [ -d "$1" ] && [ ! -L "$1" ] &&
+    [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist" 2>/dev/null)" = "$app_id" ]
+}
+app_dest="$HOME/Applications/$app"
+link=$target
+# Releases before 0.8.2 kept the CLI and the app side by side in ~/.local/bin.
+legacy_app=''
+if [ "$mac" = 1 ]; then
+  if [ -L "$target" ]; then target=$(readlink "$target"); fi
+  case "$target" in
+    */"$app/$inner")
+      app_dest=${target%"/$inner"}
+      if [ "$link" = "$target" ]; then link="$install_dir/$cli"; fi ;;
+    *)
+      [ ! -L "$link" ] || { echo "$link links to something else. Remove it first." >&2; exit 1; }
+      if [ -e "$target" ]; then
+        legacy_app="$(dirname "$target")/$app"
+        [ ! -e "$legacy_app" ] || is_slingring "$legacy_app" || {
+          echo "$legacy_app is not Slingring; installation unchanged." >&2; exit 1
+        }
+      fi ;;
+  esac
+  [ ! -L "$app_dest" ] || { echo "Refusing to replace the symlink $app_dest" >&2; exit 1; }
+  [ ! -e "$app_dest" ] || is_slingring "$app_dest" || { echo "$app_dest is another app" >&2; exit 1; }
+elif [ -L "$target" ]; then
   echo 'Refusing to replace a symlink installation' >&2; exit 1
 fi
+install_dir=$(dirname "$target")
 if [ "$action" = install ] && { [ -e "$target" ] || { [ "$mac" = 1 ] && [ -e "$app_dest" ]; }; }; then
   echo "$cli is installed. Use '$cli upgrade' rather than reinstalling." >&2; exit 1
 fi
@@ -57,6 +91,7 @@ if [ "$action" = --check ]; then
 fi
 
 version=${CLI_VERSION:-}
+requested=$version
 if [ -z "$version" ] && command -v gh >/dev/null 2>&1; then
   version=$(gh api repos/amxv/slingring/releases/latest --jq .tag_name 2>/dev/null || true)
 fi
@@ -94,6 +129,21 @@ if [ "$mac" = 1 ]; then
 else
   archive_prefix="${binary}-x86_64-unknown-linux-gnu"
   asset="$archive_prefix.tar.xz"
+fi
+if [ "$mac" = 1 ] && [ -z "$certificate" ]; then echo 'There is no Mac release yet' >&2; exit 1; fi
+if [ -n "${CLI_DOWNLOAD_BASE:-}" ]; then
+  # release-mac.sh installs from a local folder before it publishes.
+  download_asset() { curl --proto '=https,file' -fsSL "$CLI_DOWNLOAD_BASE/$1" -o "$2"; }
+elif [ "$mac" = 1 ] && [ -z "$requested" ]; then
+  # A release can be out for Linux before its Mac download is: use the newest one that has it.
+  curl --proto '=https' --tlsv1.2 -fsSL --max-time 30 \
+    'https://api.github.com/repos/amxv/slingring/releases?per_page=20' -o "$stage/releases.json"
+  version=$(tr ',' '\n' <"$stage/releases.json" | awk -v asset="$asset" -F '"' '
+    /"tag_name":/ { tag=$4 }
+    /"name":/ && index($0, "\"" asset "\"") { print tag; exit }')
+  version=${version#v}
+  [ -n "$version" ] || { echo 'There is no Mac release yet' >&2; exit 1; }
+  base="$repo/releases/download/v$version"
 fi
 download_asset "$asset.sha256" "$stage/sums"
 download_asset "$asset" "$stage/$asset"
@@ -255,117 +305,53 @@ PY_STATUS
   exit 0
 fi
 
+# --- macOS ---
 mkdir "$stage/unpacked"
-tar -tzf "$stage/$asset" | while IFS= read -r entry; do
-  case "$entry" in /*|../*|*/../*|*/..) echo 'Unsafe archive path' >&2; exit 1 ;; esac
+tar -tzf "$stage/$asset" >"$stage/members"
+while IFS= read -r entry; do
   case "$entry" in
-    "$cli"|"$app"|"$app/"|"$app/"*|LICENSE) ;;
-    *) echo "Unexpected or unsafe archive member: $entry" >&2; exit 1 ;;
+    /*|../*|*/../*|*/..) echo "Unsafe archive member: $entry" >&2; exit 1 ;;
+    "$app"|"$app/"|"$app/"*|LICENSE) ;;
+    *) echo "Unexpected archive member: $entry" >&2; exit 1 ;;
   esac
-done
+done <"$stage/members"
 tar -xzf "$stage/$asset" -C "$stage/unpacked"
 [ -z "$(find "$stage/unpacked" -type l -print -quit)" ] || { echo 'Archive symlinks are not allowed' >&2; exit 1; }
-[ -x "$stage/unpacked/$cli" ] || { echo 'Archive is missing the CLI' >&2; exit 1; }
-[ -x "$stage/unpacked/$app/Contents/MacOS/$app_exec" ] || { echo 'Archive is missing the menu bar app' >&2; exit 1; }
-codesign --verify --strict "$stage/unpacked/$cli"
-codesign --verify --deep --strict "$stage/unpacked/$app"
-"$stage/unpacked/$app/Contents/MacOS/$app_exec" --check
-source_cli="$stage/unpacked/$cli"
-# A certificate-backed local signature must survive an upgrade. Never silently
-# replace it with the release's ad-hoc identity or rotate to another certificate.
-# CLI_CODESIGN_IDENTITY is an explicit, unambiguous certificate SHA-1 fingerprint.
-# No certificate, private key, trust setting, or Keychain ACL is created here.
-signing_identity=${CLI_CODESIGN_IDENTITY:-}
-if [ -n "$signing_identity" ]; then
-  printf '%s' "$signing_identity" | grep -Eq '^[[:xdigit:]]{40}$' || {
-    echo 'CLI_CODESIGN_IDENTITY must be the 40-digit SHA-1 fingerprint of a local code-signing certificate.' >&2; exit 1;
-  }
-  signing_identity=$(printf '%s' "$signing_identity" | tr '[:lower:]' '[:upper:]')
-fi
-installed_identity() {
-  old_path=$1
-  old_prefix=$2
-  [ -e "$old_path" ] || return 0
-  codesign --verify --deep --strict "$old_path" || {
-    echo 'Installed signature could not be verified; installation unchanged.' >&2; return 1;
-  }
-  codesign --display --verbose=2 "$old_path" > "$old_prefix-info" 2>&1 || return 1
-  sed -n 's/^Identifier=//p' "$old_prefix-info" > "$old_prefix-identifier"
-  [ "$(wc -l < "$old_prefix-identifier" | tr -d ' ')" = 1 ] && [ -s "$old_prefix-identifier" ] || {
-    echo 'Installed signing identifier is missing or ambiguous; installation unchanged.' >&2; return 1;
-  }
-  if grep -q '^Signature=adhoc$' "$old_prefix-info"; then return 0; fi
-  command -v openssl >/dev/null 2>&1 || { echo 'openssl is required to preserve the installed signing identity.' >&2; return 1; }
-  # Extract only the public certificate embedded in the installed executable.
-  codesign --display --extract-certificates="$old_prefix-cert" "$old_path" >/dev/null 2>&1 || return 1
-  [ -f "$old_prefix-cert0" ] || { echo 'Installed signing certificate is missing; installation unchanged.' >&2; return 1; }
-  old_fingerprint=$(openssl x509 -inform DER -in "$old_prefix-cert0" -noout -sha1 -fingerprint | sed 's/.*=//;s/://g' | tr '[:lower:]' '[:upper:]')
-  printf '%s' "$old_fingerprint" | grep -Eq '^[[:xdigit:]]{40}$' || return 1
-  codesign --display --requirements - "$old_path" > "$old_prefix-requirements-output" 2>&1 || return 1
-  sed -n 's/^# designated => /designated => /; /^designated => /p' "$old_prefix-requirements-output" > "$old_prefix-requirement"
-  [ "$(wc -l < "$old_prefix-requirement" | tr -d ' ')" = 1 ] || {
-    echo 'Installed designated requirement is missing or ambiguous; installation unchanged.' >&2; return 1;
-  }
-  printf '%s\n' "$old_fingerprint"
+fresh="$stage/unpacked/$app"
+# The checksum only shows that the download is complete. The certificate shows who built it.
+verify() {
+  codesign --verify --deep --strict "$1" &&
+    codesign --verify --strict -R="identifier \"$app_id\" and certificate leaf = H\"$certificate\"" "$1" &&
+    codesign --verify --strict -R="identifier \"$cli_id\" and certificate leaf = H\"$certificate\"" "$1/$inner"
 }
-old_cli_identity=$(installed_identity "$target" "$stage/old-cli") || exit 1
-old_app_identity=$(installed_identity "$app_dest" "$stage/old-app") || exit 1
-for old_identity in "$old_cli_identity" "$old_app_identity"; do
-  [ -n "$old_identity" ] || continue
-  if [ -n "$signing_identity" ] && [ "$signing_identity" != "$old_identity" ]; then
-    echo 'Refusing to change an installed signing certificate; installation unchanged.' >&2; exit 1
-  fi
-  signing_identity=$old_identity
-done
-if [ -n "$signing_identity" ]; then
-  command -v security >/dev/null 2>&1 || { echo 'macOS security is required for local code signing.' >&2; exit 1; }
-  security find-identity -p codesigning > "$stage/signing-identities"
-  awk -v identity="$signing_identity" '$2 == identity { found=1 } END { exit !found }' "$stage/signing-identities" || {
-    echo 'The installed or requested signing identity is unavailable in Keychain; installation unchanged. Restore that identity before upgrading.' >&2; exit 1;
+verify "$fresh" || { echo "$app is not signed with Slingring's release certificate; installation unchanged" >&2; exit 1; }
+if [ -d "$app_dest" ]; then
+  # What macOS itself compares before it keeps permissions. Development builds have no fixed identity.
+  identity=$(codesign -d -r- "$app_dest" 2>/dev/null | sed -n 's/^designated => //p')
+  [ -z "$identity" ] || codesign --verify --strict -R="$identity" "$fresh" || {
+    echo "The new $app is signed differently from the installed one; installation unchanged" >&2; exit 1
   }
 fi
-mkdir -p "$install_dir"
+"$fresh/Contents/MacOS/$app_exec" --check
+fresh_version=$("$fresh/$inner" --version)
+[ -z "$version" ] || [ "$fresh_version" = "$cli $version" ] || {
+  echo "The download contains $fresh_version, not $version" >&2; exit 1
+}
+# Install the verified browser dependency BEFORE touching the working installation.
+"$fresh/$inner" browser install >/dev/null
 
-# Stage BOTH replacements before stopping the menu bar process. If any move
-# fails, recover the old CLI/app from the sibling backup directory.
-staged=$(mktemp -d "$install_dir/.$cli-stage.XXXXXXXX")
-backup=$(mktemp -d "$install_dir/.$cli-backup.XXXXXXXX")
-trap 'rm -rf "$stage" "$staged" "$backup"' EXIT HUP INT TERM
-cp "$source_cli" "$staged/$cli"
-chmod 755 "$staged/$cli"
-cp -R "$stage/unpacked/$app" "$staged/$app"
-sign_staged() {
-  sign_path=$1
-  old_prefix=$2
-  sign_identifier=$3
-  if [ -s "$old_prefix-identifier" ]; then sign_identifier=$(cat "$old_prefix-identifier"); fi
-  set -- --force --sign "$signing_identity" --timestamp=none --identifier "$sign_identifier" \
-    --preserve-metadata=entitlements,flags,runtime
-  if [ -s "$old_prefix-requirement" ]; then set -- "$@" --requirements "$old_prefix-requirement"; fi
-  codesign "$@" "$sign_path" || {
-    echo 'Local code signing failed; the working installation is unchanged. Check access to the selected signing key.' >&2; return 1;
-  }
-  if [ -s "$old_prefix-requirement" ]; then
-    codesign --display --requirements - "$sign_path" > "$old_prefix-new-requirements-output" 2>&1 || return 1
-    sed -n 's/^# designated => /designated => /; /^designated => /p' "$old_prefix-new-requirements-output" > "$old_prefix-new-requirement"
-    cmp -s "$old_prefix-requirement" "$old_prefix-new-requirement" || {
-      echo 'The designated requirement changed; installation unchanged.' >&2; return 1;
-    }
-    requirement=$(sed 's/^designated => //' "$old_prefix-requirement")
-    codesign --verify --strict --test-requirement "=$requirement" "$sign_path" || return 1
-  fi
-}
-if [ -n "$signing_identity" ]; then
-  sign_staged "$staged/$cli" "$stage/old-cli" com.amxv.slingring.cli
-  sign_staged "$staged/$app" "$stage/old-app" com.amxv.slingring.menubar
-fi
-codesign --verify --strict "$staged/$cli"
-codesign --verify --deep --strict "$staged/$app"
-"$staged/$cli" --version
-# Install the verified browser dependency BEFORE touching the working CLI/app.
-# Signing failures must not stop the running service or replace either binary.
-"$staged/$cli" browser install >/dev/null
-app_program="$app_dest/Contents/MacOS/$app_exec"
+apps_dir=$(dirname "$app_dest")
+link_dir=$(dirname "$link")
+mkdir -p "$apps_dir" "$link_dir"
+swap=$(mktemp -d "$apps_dir/.$cli-install.XXXXXXXX")
+backup=''
+[ -z "$legacy_app" ] || backup=$(mktemp -d "$link_dir/.$cli-backup.XXXXXXXX")
+cp -R "$fresh" "$swap/$app"
+
+old_app=${legacy_app:-"$app_dest"}
+old_cli=$target
+app_program="$old_app/Contents/MacOS/$app_exec"
+launch() { /usr/bin/open -n -g "$1" --args --after-upgrade; }
 app_pids() {
   /bin/ps -axww -o uid= -o pid= -o command= 2>/dev/null |
     /usr/bin/awk -v uid="$(id -u)" -v executable="$app_program" '
@@ -374,19 +360,41 @@ app_pids() {
         if ($0 == executable || $0 == executable " --after-upgrade") print pid
       }'
 }
-was_running=0
-service_running=0
 service_pids() {
-  # Only this user's *installed* Slingring daemon. The socket may disappear
-  # just before the process fully exits, so wait for the executable to stop
-  # before replacing its signed bytes during an upgrade.
+  # Only this user's *installed* Slingring daemon, started by its real path or through the link. The
+  # socket may disappear just before the process fully exits, so wait for the executable to stop.
   /bin/ps -axww -o uid= -o pid= -o command= 2>/dev/null |
-    /usr/bin/awk -v uid="$(id -u)" -v executable="$target" '
+    /usr/bin/awk -v uid="$(id -u)" -v executable="$target" -v link="$link" '
       $1 == uid {
         pid=$2; $1=""; $2=""; sub(/^[[:space:]]+/, "")
-        if ($0 == executable " daemon" || $0 == executable " daemon --ephemeral") print pid
+        for (i=0; i<2; i++) {
+          program = i ? link : executable
+          if ($0 == program " daemon" || $0 == program " daemon --ephemeral") { print pid; break }
+        }
       }'
 }
+was_running=0
+service_running=0
+login_item=''
+committed=0
+restore() {
+  # Put back whatever was moved away. Runs on every early exit, also an interruption.
+  if [ "$committed" = 0 ]; then
+    if [ -d "$swap/previous.app" ]; then rm -rf "$app_dest"; mv "$swap/previous.app" "$app_dest"
+    elif [ -e "$swap/placed" ]; then rm -rf "$app_dest"; fi
+    if [ -n "$backup" ]; then
+      if [ -f "$backup/old-cli" ]; then rm -f "$link"; mv "$backup/old-cli" "$link"; fi
+      if [ -d "$backup/old.app" ]; then rm -rf "$legacy_app"; mv "$backup/old.app" "$legacy_app"; fi
+      if [ "$login_item" = moved ]; then "$app_program" --login-item-on >/dev/null 2>&1 || true; fi
+    fi
+    if [ "$was_running" = 1 ] && [ -d "$old_app" ]; then launch "$old_app" >/dev/null 2>&1 || true; fi
+    if [ "$service_running" = 1 ]; then "$old_cli" service start >/dev/null 2>&1 || true; fi
+  fi
+  rm -rf "$stage" "$swap" ${backup:+"$backup"}
+}
+trap restore EXIT
+trap 'exit 1' HUP INT TERM
+
 if [ "$action" = upgrade ]; then
   state=$("$target" status --json)
   if printf '%s' "$state" | grep -Eq '"active_tasks":[1-9][0-9]*'; then
@@ -396,8 +404,6 @@ if [ "$action" = upgrade ]; then
     service_running=1
     "$target" service stop >/dev/null
   fi
-  # Also protect against a non-responsive or still-starting old process: the
-  # CLI socket alone cannot prove the signed executable has fully exited.
   attempt=0
   while [ -n "$(service_pids)" ] && [ "$attempt" -lt 120 ]; do
     sleep 0.25
@@ -411,49 +417,53 @@ fi
 if [ -n "$(app_pids)" ]; then
   was_running=1
   for pid in $(app_pids); do kill -TERM "$pid" 2>/dev/null || true; done
-  for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-    [ -z "$(app_pids)" ] && break
-    sleep 0.1
-  done
+  attempt=0
+  while [ -n "$(app_pids)" ] && [ "$attempt" -lt 30 ]; do sleep 0.1; attempt=$((attempt + 1)); done
   [ -z "$(app_pids)" ] || { echo 'Menu bar app did not exit; nothing was replaced' >&2; exit 1; }
 fi
-if [ -d "$app_dest" ]; then mv "$app_dest" "$backup/old-app"; fi
-if [ -f "$target" ]; then mv "$target" "$backup/old-cli"; fi
-restore() {
-  rm -rf "$app_dest"
-  rm -f "$target"
-  [ ! -d "$backup/old-app" ] || mv "$backup/old-app" "$app_dest"
-  [ ! -f "$backup/old-cli" ] || mv "$backup/old-cli" "$target"
-  if [ "$was_running" = 1 ] && [ -d "$app_dest" ]; then
-    /usr/bin/open -n -g "$app_dest" --args --after-upgrade >/dev/null 2>&1 || true
+
+if [ -n "$legacy_app" ]; then
+  # macOS ties the menu bar's login item to the app's place, so the old copy gives it up and the new
+  # one takes it. An item the user turned off or denied stays that way.
+  if [ -x "$app_program" ]; then
+    item=$("$app_program" --login-item-status 2>/dev/null || true)
+    case "$item" in
+      *'"state":"enabled"'*) login_item=moved; "$app_program" --login-item-off >/dev/null || true ;;
+      *'"state":"requires_approval"'*) login_item=denied ;;
+    esac
   fi
-  if [ "$service_running" = 1 ]; then "$target" service start >/dev/null 2>&1 || true; fi
-}
-if ! mv "$staged/$app" "$app_dest" || ! mv "$staged/$cli" "$target"; then
-  restore; echo 'Install failed; restored previous CLI and app' >&2; exit 1
+  if [ -d "$legacy_app" ]; then mv "$legacy_app" "$backup/old.app"; fi
+  mv "$link" "$backup/old-cli"
 fi
-if ! codesign --verify --strict "$target" || ! codesign --verify --deep --strict "$app_dest" || ! "$target" --version; then
-  restore; echo 'Installed app or CLI failed verification; restored previous release' >&2; exit 1
+if [ -d "$app_dest" ]; then mv "$app_dest" "$swap/previous.app"; fi
+: >"$swap/placed"
+if ! mv "$swap/$app" "$app_dest" || ! verify "$app_dest"; then
+  echo 'Install failed; restored the previous version' >&2; exit 1
 fi
-rm -rf "$backup/old-app"
-rm -f "$backup/old-cli"
-printf 'Installed %s and %s at %s\n' "$cli" "$app" "$install_dir"
+# The service and the update job start the CLI at this path, so they keep working through the link.
+if [ -n "$legacy_app" ] || [ "$action" = install ]; then ln -sfn "$app_dest/$inner" "$link"; fi
+target="$app_dest/$inner"
+[ "$("$target" --version)" = "$fresh_version" ] || { echo 'Install failed; restored the previous version' >&2; exit 1; }
+committed=1
+case "$login_item" in
+  moved)
+    "$app_dest/Contents/MacOS/$app_exec" --login-item-on >/dev/null ||
+      echo 'The menu bar no longer opens at login. Turn it on with: slingring login menu-bar on' >&2 ;;
+  denied) "$target" login menu-bar off >/dev/null || true ;;
+esac
+printf 'Installed %s in %s\n' "$fresh_version" "$app_dest"
+if [ -n "$legacy_app" ]; then printf 'Moved here from %s; %s is now a link.\n' "$link_dir" "$link"; fi
 # New installs default both login settings to on. For upgrades, the CLI
 # migrates legacy service-uninstall choices and leaves managed opt-outs alone.
 # Registration failures (including macOS approval requirements) are reported
-# without rolling back an otherwise verified CLI/app replacement.
-if [ "$action" = upgrade ]; then
-  if ! "$target" login setup --upgrade; then
-    echo 'Login settings were not fully configured. Inspect with: slingring login status' >&2
-  fi
-else
-  if ! "$target" login setup; then
-    echo 'Login settings were not fully configured. Inspect with: slingring login status' >&2
-  fi
+# without rolling back an otherwise verified replacement.
+setup=''
+if [ "$action" = upgrade ]; then setup=--upgrade; fi
+if ! "$target" login setup $setup; then
+  echo 'Login settings were not fully configured. Inspect with: slingring login status' >&2
 fi
 if [ "${CLI_NO_LAUNCH:-0}" != 1 ] && { [ "$was_running" = 1 ] || [ "${CLI_LAUNCH_MENU_BAR:-1}" = 1 ]; }; then
-  /usr/bin/open -n -g "$app_dest" --args --after-upgrade ||
-    echo "Installed successfully, but could not launch $app; open it manually." >&2
+  launch "$app_dest" || echo "Installed successfully, but could not launch $app; open it manually." >&2
 fi
 if [ "$service_running" = 1 ]; then
   "$target" service start >/dev/null ||
@@ -461,8 +471,9 @@ if [ "$service_running" = 1 ]; then
 fi
 
 if [ "$action" = install ]; then
+  case ":$PATH:" in *":$link_dir:"*) ;; *) printf 'Add %s to your PATH to run %s\n' "$link_dir" "$cli" ;; esac
   printf '\nChoose the Chrome profile signed into ChatGPT:\n'
   printf '  Menu bar → Configure → Chrome Profile\n'
-  printf '  Or: %s profile list\n      %s profile use "PROFILE NAME"\n' "$target" "$target"
-  printf '\nStart a chat:\n  %s new-task "Your prompt"\n' "$target"
+  printf '  Or: %s profile list\n      %s profile use "PROFILE NAME"\n' "$cli" "$cli"
+  printf '\nStart a chat:\n  %s new-task "Your prompt"\n' "$cli"
 fi

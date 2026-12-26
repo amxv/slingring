@@ -29,3 +29,6 @@ tmp/
 /relay/dist/
 /relay/.wrangler/
 .agents/gg/queue.md
+
+# cargo-zigbuild leftover
+.intentionally-empty-file.o
