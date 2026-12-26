@@ -130,8 +130,9 @@ just release-mac X.Y.Z --cli /tmp/slingring
 ```
 
 It uses the key in the login Keychain, stops the waiting run and never replaces a published download.
-Push the tag before `main` when `install.sh` changes in a way the previous release cannot satisfy: the
-website deploys from `main`.
+Push `main` before the tag: GitHub does not let the workflow create a release from a commit that is not
+on `main`. The website deploys from `main` too, so when `install.sh` cannot install the previous
+release, cancel the Docs run and rerun it once the Mac download is up.
 
 ## 6. Commit and push release preparation
 
