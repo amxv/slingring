@@ -6,7 +6,9 @@ category: Reference
 summary: Release status and user-visible changes.
 ---
 
-## Unreleased
+## 0.8.3 · 26 December 2026
+
+Nothing looks or works differently on your Mac. The menu bar app is now built with a newer compiler (Swift 6.4.4), with stricter checks that background work can only change the menu safely. The CLI and Linux are unchanged.
 
 The relay reads `KEYMASTER_URL` instead of `KEYMASTER_ISSUER`, and no longer needs `KEYMASTER_OWNER_SUBJECT`: keymaster 0.2.0 fixes the owner subject. **Upgrade:** set the Actions variable `KEYMASTER_URL` to your keymaster origin before deploying the relay, then delete the `KEYMASTER_ISSUER` and `KEYMASTER_OWNER_SUBJECT` variables. See [Relay setup](/docs/reference/relay).
 
