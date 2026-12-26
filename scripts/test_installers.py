@@ -123,6 +123,7 @@ esac
     PLIST='<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.amxv.slingring.menubar</string></dict></plist>'
 
     def main_fixture(self, version='0.8.2', signed=True):
+        if shutil.which('plutil') is None: self.skipTest('the Mac installer needs macOS')
         self.stub('sysctl','echo 1')
         self.stub('gh','exit 1')
         # A bundle counts as signed when its app file says so. Moving it onto a "broken" path fails.
@@ -239,8 +240,8 @@ case "$*" in *-R=*) grep -q '^# release$' "$app/Contents/MacOS/slingring-menubar
 
     def test_upgrade_waits_for_old_daemon_to_exit_before_replacing_its_executable(self):
         compiler=shutil.which('cc')
-        if compiler is None: self.skipTest('Apple command-line tools are required for this macOS lifecycle test')
         self.main_fixture();self.legacy()
+        if compiler is None: self.skipTest('Apple command-line tools are required for this macOS lifecycle test')
         source=self.base/'daemon-fixture.c'
         source.write_text(r'''
 #include <stdio.h>
